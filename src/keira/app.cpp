@@ -1,5 +1,6 @@
 
 #include "keira/app.h"
+#include "keira/ksystem.h"
 
 #include <lilka/colors565.h>
 #include <lilka/display.h>
@@ -258,6 +259,13 @@ void App::queueDraw() {
     setRedraw(true);
 
     KMTX_UNLOCK(canvasMutex);
+
+    // Remote launch requested by a service (see AppManager::requestLaunch). We're in our own task and
+    // hold no canvas, so spawning here is the same as the user opening an app from this one
+    App* launch = ksystem.apps.takeLaunchRequest(this);
+    if (launch) {
+        ksystem.apps.spawn(launch);
+    }
 
     // Switch to a drawing task
     taskYIELD();

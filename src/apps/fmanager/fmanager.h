@@ -192,10 +192,10 @@ public:
 
     void queueDraw();
 
-private:
     // Converts path into FMEntry
     static FMEntry pathToEntry(const String& path);
 
+private:
     // changes FM mode [FM_MODE_RELOAD, FM_MODE_VIEW, FM_MODE_SELECT]
     bool changeMode(FmMode newMode);
 

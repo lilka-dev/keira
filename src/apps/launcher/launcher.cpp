@@ -1,6 +1,7 @@
 #include <ff.h>
 #include <FS.h>
-#include <qrcode.h>
+#include "keira/utils/qr.h"
+#include "keira/wallpaper_files.h"
 #include "keira/utils/mem.h"
 #include "keira/keira.h"
 #include "launcher.h"
@@ -48,6 +49,7 @@
 #include "apps/soundsettings/sound.h"
 #include "apps/partmanager/partmanager.h"
 #include "apps/keiraupdate/keiraupdate.h"
+#include "apps/webaccess/webaccess.h"
 
 // Icons
 #include "apps/icons/demos.h"
@@ -68,9 +70,8 @@
 #include "keira/utils/string.h"
 
 // Home screen wallpaper, Lua script takes priority over images, first existing image is used
-static const char* const WALLPAPER_LUA_PATH = "/sd/wallpaper.lua";
-static const char* const WALLPAPER_PATHS[] =
-    {"/sd/wallpaper.gif", "/sd/wallpaper.png", "/sd/wallpaper.jpg", "/sd/wallpaper.jpeg", "/sd/wallpaper.bmp"};
+static const char* const WALLPAPER_LUA_PATH = KEIRA_WALLPAPER_LUA_PATH;
+static const char* const WALLPAPER_PATHS[] = KEIRA_WALLPAPER_IMAGE_PATHS;
 
 LauncherApp::LauncherApp() : App("Launcher"), autorunEnabled(ScriptService::getAutorunEnabled()) {
     setktStackSize(16384); // Heavy run() frame plus Lua wallpaper modules (http, fs, socket)
@@ -229,6 +230,21 @@ void LauncherApp::run() {
                                             lilka::MenuItem* menuItem = static_cast<lilka::MenuItem*>(item);
                                             WebService* webService = static_cast<WebService*>(ksystem.services["web"]);
                                             menuItem->postfix = webService->getEnabled() ? K_S_ON : K_S_OFF;
+                                        }
+                                    ),
+                                    ITEM::MENU(K_S_WEB_ACCESS, [this]() { this->runApp<WebAccessApp>(); }),
+                                    ITEM::MENU(
+                                        K_S_WEB_DEV_MODE,
+                                        [this]() {
+                                            WebService* webService = static_cast<WebService*>(ksystem.services["web"]);
+                                            webService->setDevMode(!webService->getDevMode());
+                                        },
+                                        nullptr,
+                                        lilka::colors::White,
+                                        [this](void* item) {
+                                            lilka::MenuItem* menuItem = static_cast<lilka::MenuItem*>(item);
+                                            WebService* webService = static_cast<WebService*>(ksystem.services["web"]);
+                                            menuItem->postfix = webService->getDevMode() ? K_S_ON : K_S_OFF;
                                         }
                                     ),
                                 }
@@ -693,25 +709,23 @@ ITEM_LIST LauncherApp::loadCatalogItems() {
         const char* nameCStr = catalogItemNames_.back().c_str();
         String execPath = e.execPath;
         ExecutionType execType = e.type;
-        items.push_back(
-            ITEM::APP(
-                nameCStr,
-                [this, execPath, execType]() {
-                    switch (execType) {
-                        case EXEC_TYPE_LUA:
-                            ksystem.apps.spawn(new LuaFileRunnerApp(execPath));
-                            break;
-                        case EXEC_TYPE_BINARY:
-                            ksystem.apps.spawn(new MultiBootApp(execPath));
-                            break;
-                        default:
-                            break;
-                    }
-                },
-                nullptr,
-                lilka::colors::Aquamarine
-            )
-        );
+        items.push_back(ITEM::APP(
+            nameCStr,
+            [this, execPath, execType]() {
+                switch (execType) {
+                    case EXEC_TYPE_LUA:
+                        ksystem.apps.spawn(new LuaFileRunnerApp(execPath));
+                        break;
+                    case EXEC_TYPE_BINARY:
+                        ksystem.apps.spawn(new MultiBootApp(execPath));
+                        break;
+                    default:
+                        break;
+                }
+            },
+            nullptr,
+            lilka::colors::Aquamarine
+        ));
     }
     return items;
 }
@@ -948,44 +962,15 @@ void LauncherApp::info() {
 void LauncherApp::showEasterEgg() {
     const char* url = "https://youtu.be/dQw4w9WgXcQ";
 
-    // Use a static variable to store QR code for display callback
-    static lilka::Canvas* qrCanvas = nullptr;
-    static int qrScale = 0;
-    static int qrOffsetX = 0;
-    static int qrOffsetY = 0;
+    canvas->fillScreen(lilka::colors::White);
+    canvas->setTextColor(lilka::colors::Black);
+    canvas->setFont(FONT_9x15);
+    canvas->setTextBound(0, 0, canvas->width(), canvas->height());
+    canvas->setCursor(canvas->width() / 2 - 40, 20);
+    canvas->print(K_S_LAUNCHER_EASTER_EGG);
 
-    qrCanvas = canvas;
-
-    auto displayFunc = [](esp_qrcode_handle_t qrcode) {
-        int size = esp_qrcode_get_size(qrcode);
-        qrScale = min((int)qrCanvas->width(), (int)(qrCanvas->height() - 40)) / size;
-        qrOffsetX = (qrCanvas->width() - size * qrScale) / 2;
-        qrOffsetY = 30 + (qrCanvas->height() - 40 - size * qrScale) / 2;
-
-        qrCanvas->fillScreen(lilka::colors::White);
-        qrCanvas->setTextColor(lilka::colors::Black);
-        qrCanvas->setFont(FONT_9x15);
-        qrCanvas->setTextBound(0, 0, qrCanvas->width(), qrCanvas->height());
-        qrCanvas->setCursor(qrCanvas->width() / 2 - 40, 20);
-        qrCanvas->print(K_S_LAUNCHER_EASTER_EGG);
-
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                if (esp_qrcode_get_module(qrcode, x, y)) {
-                    qrCanvas->fillRect(
-                        qrOffsetX + x * qrScale, qrOffsetY + y * qrScale, qrScale, qrScale, lilka::colors::Black
-                    );
-                }
-            }
-        }
-    };
-
-    esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
-    cfg.display_func = displayFunc;
-    cfg.max_qrcode_version = 10;
-    cfg.qrcode_ecc_level = ESP_QRCODE_ECC_LOW;
-
-    if (esp_qrcode_generate(&cfg, url) != ESP_OK) {
+    int16_t side = min(canvas->width(), static_cast<int16_t>(canvas->height() - 30));
+    if (!drawQrCode(canvas, url, (canvas->width() - side) / 2, 30, side)) {
         alert(K_S_ERROR, "Failed to generate QR code");
         return;
     }
