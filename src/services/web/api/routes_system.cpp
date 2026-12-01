@@ -20,9 +20,10 @@ static esp_err_t systemHandler(WebService& web, httpd_req_t* req, const WebCalle
     doc["heap_free"] = ESP.getFreeHeap();
     doc["psram_free"] = ESP.getFreePsram();
     doc["top_app"] = ksystem.apps.getTopAppName();
-    if (lilka::fileutils.isSDAvailable()) {
-        doc["sd"]["total"] = SD.totalBytes();
-        doc["sd"]["used"] = SD.usedBytes();
+    uint64_t total, used;
+    if (lilka::fileutils.isSDAvailable() && web.getSdUsage(total, used)) {
+        doc["sd"]["total"] = total;
+        doc["sd"]["used"] = used;
     } else {
         doc["sd"] = nullptr;
     }

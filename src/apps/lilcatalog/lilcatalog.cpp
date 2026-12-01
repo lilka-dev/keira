@@ -4,6 +4,7 @@
 
 #include "keira/utils/mem.h"
 #include "keira/utils/defer.h"
+#include "keira/utils/string.h"
 
 LilCatalogApp::LilCatalogApp() : App(K_S_LILCATALOG_APP), currentEntry{}, iconBuffer{} {
     setktStackSize(16384);
@@ -775,6 +776,18 @@ void LilCatalogApp::showMainMenu() {
     );
 
     mainMenu.addItem(
+        K_S_LILCATALOG_UPDATES,
+        nullptr,
+        lilka::colors::Yellow,
+        K_S_LILCATALOG_EMPTY,
+        [](void* ctx) {
+            LilCatalogApp* app = static_cast<LilCatalogApp*>(ctx);
+            app->showUpdates();
+        },
+        this
+    );
+
+    mainMenu.addItem(
         K_S_LILCATALOG_CLEAR_CACHE,
         nullptr,
         lilka::colors::Orange,
@@ -1202,6 +1215,83 @@ void LilCatalogApp::loadPrevPage() {
             currentIndex = entries.size() - 1;
         }
     }
+}
+
+void LilCatalogApp::showUpdates() {
+    lilka::Alert checking(K_S_LILCATALOG_UPDATES, K_S_LILCATALOG_CHECKING_UPDATES);
+    checking.draw(canvas);
+    queueDraw();
+
+    std::vector<catalog_update> updates;
+    String detail;
+    if (CatalogClient::findUpdates(updates, detail) != CATALOG_OK) {
+        showAlert(K_S_LILCATALOG_ERROR_CONNECTION + detail);
+        return;
+    }
+
+    while (!updates.empty()) {
+        lilka::Menu menu(K_S_LILCATALOG_UPDATES);
+        menu.addActivationButton(K_BTN_BACK);
+        menu.addItem(StringFormat(K_S_LILCATALOG_UPDATE_ALL_FMT, updates.size()), nullptr, lilka::colors::Green);
+        for (const catalog_update& u : updates) {
+            // The new version goes to the right edge of the row
+            menu.addItem(u.entry.name, nullptr, lilka::colors::White, u.latest);
+        }
+        while (!menu.isFinished()) {
+            menu.update();
+            menu.draw(canvas);
+            queueDraw();
+        }
+        if (menu.getButton() == K_BTN_BACK) return;
+
+        int16_t index = menu.getCursor();
+        if (index == 0) {
+            while (!updates.empty() && installUpdate(updates.front())) {
+                updates.erase(updates.begin());
+            }
+            if (!updates.empty()) return; // installUpdate already showed what went wrong
+        } else if (installUpdate(updates[index - 1])) {
+            updates.erase(updates.begin() + (index - 1));
+        } else {
+            return;
+        }
+    }
+    showAlert(K_S_LILCATALOG_NO_UPDATES);
+}
+
+bool LilCatalogApp::installUpdate(const catalog_update& update) {
+    lilka::ProgressDialog dialog(K_S_LILCATALOG_UPDATES, update.entry.name);
+    dialog.draw(canvas);
+    queueDraw();
+
+    // Fresh manifest: the new version may come with other files
+    catalog_entry entry;
+    String detail;
+    CatalogError err = CatalogClient::install(
+        update.entry.category,
+        update.entry.id,
+        entry,
+        [this, &dialog](const String& file, size_t done, size_t total) {
+            dialog.setMessage(file);
+            if (total > 0) dialog.setProgress(done * 100 / total);
+            dialog.draw(canvas);
+            queueDraw();
+        },
+        detail
+    );
+    lilka::serial.log(
+        "LilCatalog: update %s, stack left %u bytes, internal RAM %u free",
+        err == CATALOG_OK ? "done" : "failed",
+        uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t),
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL)
+    );
+    if (err == CATALOG_OK) return true;
+    showAlert(
+        err == CATALOG_ERR_NETWORK ? K_S_LILCATALOG_ERROR_CONNECTION + detail
+        : err == CATALOG_ERR_IO    ? String(K_S_LILCATALOG_ERROR_FILE_OPEN)
+                                   : String(K_S_LILCATALOG_UNSUPPORTED_TYPE)
+    );
+    return false;
 }
 
 void LilCatalogApp::showAlert(const String& message) {

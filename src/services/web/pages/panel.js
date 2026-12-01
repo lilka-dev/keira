@@ -14,6 +14,7 @@ const STRINGS = {
         chooseFile: 'Choose file', browsers: 'Paired browsers', unpair: 'Unpair this browser',
         run: 'Run', download: 'Download', rename: 'Rename', delete: 'Delete', remove: 'Remove', setWallpaper: 'Set wallpaper',
         empty: 'Empty', noApps: 'Nothing installed from the catalog yet', thisBrowser: 'this browser',
+        update: 'Update to {0}', updateAll: 'Update all ({0})', updating: 'Updating {0}…', updated: 'Updated',
         folderName: 'Folder name', newName: 'New name', confirmDelete: 'Delete {0}?', confirmReboot: 'Reboot Lilka?',
         confirmFirmware: 'Flash {0}? Lilka restarts afterwards.', confirmRemove: 'Remove {0}?',
         started: 'Started on Lilka', done: 'Done', failed: 'Failed: {0}', uploading: 'Uploading {0}…',
@@ -33,6 +34,7 @@ const STRINGS = {
         chooseFile: 'Обрати файл', browsers: 'Підключені браузери', unpair: 'Відключити цей браузер',
         run: 'Запустити', download: 'Скачати', rename: 'Перейменувати', delete: 'Видалити', remove: 'Видалити', setWallpaper: 'На шпалери',
         empty: 'Порожньо', noApps: 'З каталогу ще нічого не встановлено', thisBrowser: 'цей браузер',
+        update: 'Оновити до {0}', updateAll: 'Оновити все ({0})', updating: 'Оновлення {0}…', updated: 'Оновлено',
         folderName: 'Назва теки', newName: 'Нова назва', confirmDelete: 'Видалити {0}?', confirmReboot: 'Перезавантажити Лілку?',
         confirmFirmware: 'Прошити {0}? Потім Лілка перезавантажиться.', confirmRemove: 'Видалити {0}?',
         started: 'Запущено на Лілці', done: 'Готово', failed: 'Помилка: {0}', uploading: 'Завантаження {0}…',
@@ -256,22 +258,68 @@ $('fs-upload').onchange = async (ev) => {
 // Apps
 //============================================================================
 
+// Catalog listings, to find updates. Fetched once; missing without internet, then updates just aren't shown
+const listings = {};
+async function catalogListing(kind) {
+    if (!(kind in listings)) {
+        try {
+            const r = await fetch('https://catalog.lilka.dev/' + kind + '/listing.json', { cache: 'no-store' });
+            listings[kind] = r.ok ? (await r.json()).items || [] : [];
+        } catch (e) {
+            listings[kind] = [];
+        }
+    }
+    return listings[kind];
+}
+
+async function findUpdates(apps) {
+    const [appsListing, wallpapersListing] = await Promise.all([catalogListing('apps'), catalogListing('wallpapers')]);
+    const byKind = { apps: appsListing, wallpapers: wallpapersListing };
+    const updates = new Map();
+    for (const app of apps) {
+        const item = (byKind[app.kind] || []).find((i) => i.path === app.id);
+        const version = Lilka.availableUpdate(app, item);
+        if (version) updates.set(app.kind + '/' + app.id, version);
+    }
+    return updates;
+}
+
+async function updateApps(apps) {
+    for (const app of apps) {
+        toast(t('updating', app.name || app.id));
+        const res = await call('POST', '/apps/install', { kind: app.kind, id: app.id });
+        if (!res.ok) return toast(errorText(res), true);
+        const job = await Lilka.waitJob(res.data.job);
+        if (job.state !== 'done') return toast(t('failed', job.message), true);
+    }
+    toast(t('updated'));
+    loadApps();
+}
+
 async function loadApps() {
     const res = await call('GET', '/apps');
     if (!res.ok) return res.status !== 401 && toast(errorText(res), true);
     $('wallpaper-current').textContent = res.data.wallpaper || '—';
+    const updates = await findUpdates(res.data.apps);
+    const outdated = res.data.apps.filter((a) => updates.has(a.kind + '/' + a.id));
+    $('update-all').hidden = outdated.length < 1;
+    $('update-all').textContent = t('updateAll', outdated.length);
+    $('update-all').onclick = () => updateApps(outdated);
     const list = $('app-list');
     list.replaceChildren();
     if (!res.data.apps.length) list.append(el('li', { class: 'empty' }, t('noApps')));
     for (const app of res.data.apps) {
         const actions = el('span', { class: 'actions' });
+        const newer = updates.get(app.kind + '/' + app.id);
+        if (newer) actions.append(el('button', { class: 'btn small primary', onclick: () => updateApps([app]) }, '⬆ ' + t('update', newer)));
         if (app.kind === 'apps') actions.append(el('button', { class: 'btn small', onclick: () => runApp(app) }, t('run')));
         if (app.kind === 'wallpapers') {
             actions.append(el('button', { class: 'btn small', onclick: () => wallpaperApp(app) }, t('setWallpaper')));
         }
         actions.append(el('button', { class: 'btn small danger', onclick: () => removeApp(app) }, t('remove')));
         list.append(el('li', {},
-            el('span', { class: 'name' }, el('b', {}, app.name || app.id), ' ', el('span', { class: 'muted' }, app.short_description || '')),
+            el('span', { class: 'name' }, el('b', {}, app.name || app.id), ' ',
+                el('span', { class: 'muted' }, (app.version ? 'v' + app.version + ' · ' : '') + (app.short_description || ''))),
             el('span', { class: 'tag' }, app.kind === 'apps' ? app.type : t('kindWallpapers')),
             actions));
     }

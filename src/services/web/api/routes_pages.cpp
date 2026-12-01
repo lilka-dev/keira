@@ -8,7 +8,7 @@
 // the bridge must be a real popup, and the panel holds the token
 static const char* const PAGE_CSP =
     "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; "
-    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    "connect-src 'self' https://catalog.lilka.dev; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 // GET /*: static pages, the panel at "/" and the bridge at "/bridge"
 static esp_err_t pageHandler(WebService& web, httpd_req_t* req, const WebCaller& caller) {

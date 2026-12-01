@@ -46,6 +46,10 @@ static esp_err_t listHandler(WebService& web, httpd_req_t* req, const WebCaller&
             obj["type"] = typeName(CatalogClient::effectiveType(entry));
             obj["path"] = CatalogClient::entryFilePath(entry);
             obj["installed"] = CatalogClient::isInstalled(entry);
+            String version = CatalogClient::installedVersion(cat, entry.id);
+            if (version.length()) obj["version"] = version;
+            else obj["version"] = nullptr;
+            obj["installed_at"] = CatalogClient::installedAt(cat, entry.id);
         }
     }
     String wallpaper = currentWallpaper();

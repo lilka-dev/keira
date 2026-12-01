@@ -142,5 +142,51 @@ const Lilka = (() => {
         return (i ? n.toFixed(1) : n) + ' ' + units[i];
     }
 
-    return { api, upload, pair, waitJob, getToken, setToken, clientName, comboElement, formatSize, sleep };
+    // Same rules as the catalog API: 1.10 > 1.9 > 1.9-beta, "v" and "+build" ignored.
+    // Null when either side isn't a dotted version
+    function compareVersions(a, b) {
+        const parse = (v) => {
+            const m = /^v?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/i.exec(String(v || ''));
+            return m ? { n: m[1].split('.').map(Number), pre: m[2] ? m[2].split('.') : null } : null;
+        };
+        const x = parse(a);
+        const y = parse(b);
+        if (!x || !y) return null;
+        for (let i = 0; i < Math.max(x.n.length, y.n.length); i++) {
+            const d = (x.n[i] || 0) - (y.n[i] || 0);
+            if (d) return Math.sign(d);
+        }
+        if (!x.pre || !y.pre) return !x.pre && !y.pre ? 0 : x.pre ? -1 : 1;
+        for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+            const p = x.pre[i];
+            const q = y.pre[i];
+            if (p === undefined) return -1;
+            if (q === undefined) return 1;
+            const pn = /^\d+$/.test(p);
+            const qn = /^\d+$/.test(q);
+            if (pn && qn && Number(p) !== Number(q)) return Math.sign(Number(p) - Number(q));
+            if (pn !== qn) return pn ? -1 : 1;
+            if (p !== q) return p < q ? -1 : 1;
+        }
+        return 0;
+    }
+
+    // Newer catalog version for an installed item (from GET /apps), or '' if none or unknown.
+    // item is its entry in the catalog's listing.json
+    function availableUpdate(app, item) {
+        if (!item || !item.version) return '';
+        if (app.version) {
+            const c = compareVersions(item.version, app.version);
+            return (c === null ? item.version !== app.version : c > 0) ? item.version : '';
+        }
+        // Installed before Lilka recorded versions: newer if the catalog changed after the install.
+        // The margin covers the SD card clock being in local time
+        const updated = Date.parse(String(item.updated || '').replace(' ', 'T') + 'Z') / 1000;
+        return app.installed_at && updated > app.installed_at + 6 * 3600 ? item.version : '';
+    }
+
+    return {
+        api, upload, pair, waitJob, getToken, setToken, clientName, comboElement, formatSize, sleep,
+        compareVersions, availableUpdate,
+    };
 })();

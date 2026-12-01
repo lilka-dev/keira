@@ -69,6 +69,23 @@ void WebService::requestRestart() {
     pendingRestart = true;
 }
 
+bool WebService::getSdUsage(uint64_t& total, uint64_t& used) {
+    KMTX_LOCK(jobMtx);
+    bool busy = workerRunning;
+    KMTX_UNLOCK(jobMtx);
+
+    bool stale = !sdUsageKnown || millis() - sdUsageAt > WEB_SD_USAGE_TTL_MS;
+    if (stale && !busy && lilka::fileutils.isSDAvailable()) {
+        sdTotal = SD.totalBytes();
+        sdUsed = SD.usedBytes();
+        sdUsageAt = millis();
+        sdUsageKnown = true;
+    }
+    total = sdTotal;
+    used = sdUsed;
+    return sdUsageKnown;
+}
+
 //============================================================================
 // Routing and guard
 //============================================================================

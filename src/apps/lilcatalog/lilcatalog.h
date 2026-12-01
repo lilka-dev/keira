@@ -117,6 +117,9 @@ private:
 
     // UI methods
     void showMainMenu();
+    // Checks the catalog for newer versions of installed items and installs the chosen ones
+    void showUpdates();
+    bool installUpdate(const catalog_update& update);
     void drawAppView();
     void drawLoadingAnimation();
     void handleInput();

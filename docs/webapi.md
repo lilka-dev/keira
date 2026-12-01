@@ -64,13 +64,24 @@ Paths are relative to `/api/v1`. File paths are canonical: `/sd/...` or `/spiffs
 |---|---|---|---|
 | POST | `/run` | `{path}` | `202 {job}`: opens the file with the app the file manager would use |
 | POST | `/system/multiboot` | `{path}` | same, `.bin` only |
-| GET | `/apps` | | `{apps: [{kind, id, name, short_description, author, type, path, installed}], wallpaper}` |
+| GET | `/apps` | | `{apps: [{kind, id, name, short_description, author, type, path, installed, version, installed_at}], wallpaper}` |
 | POST | `/apps/install` | `{kind: apps\|wallpapers, id}` | `202 {job}`: Lilka downloads the item from catalog.lilka.dev itself |
 | POST | `/apps/<kind>/<id>/run` | | `202 {job}` |
 | DELETE | `/apps/<kind>/<id>` | | |
 | POST | `/wallpaper` | `{kind: "wallpapers", id}` or `{path}` | catalog wallpapers and images only; apps are refused with `not_wallpaper` |
 | DELETE | `/wallpaper` | | back to the default |
 | GET | `/jobs/<id>` | | `{id, type, state: queued\|running\|done\|failed, progress, message}` |
+
+### Updates
+
+Lilka records the version it installed (`latest` from the item's `versions.json`) next to the cached
+manifest, and `GET /apps` returns it as `version` (`null` for items installed by older firmware) with
+`installed_at`. Clients compare it with `version` in the catalog's `listing.json` (1.10 > 1.9 > 1.9-beta);
+for items without a recorded version, an item changed in the catalog after `installed_at` counts as an
+update. An update is `POST /apps/install` again. Updating the wallpaper in use also refreshes its copy
+on the home screen. LilCatalog on the device does the same check under *Оновлення*.
+
+### Launching
 
 Apps can't be started safely from another task, so `run` puts the app in a launch slot
 (`AppManager::requestLaunch`) and the app on screen starts it on its next frame. If it doesn't within

@@ -27,6 +27,7 @@
 #define WEB_AUTH_BLOCK_MS   60000
 #define WEB_LAUNCH_WAIT_MS  10000
 #define WEB_BUFFER_SIZE     4096
+#define WEB_SD_USAGE_TTL_MS 30000
 
 // Route needs no token
 #define WEB_ROUTE_PUBLIC (1 << 0)
@@ -80,6 +81,11 @@ public:
     // Reboots a moment later, so the current reply still gets out
     void requestRestart();
 
+    // SD card size and usage. Counting used space scans the FAT and holds the card for a long time,
+    // which makes a download writing at the same moment fail with EIO. So it's cached, refreshed at most
+    // every WEB_SD_USAGE_TTL_MS and never while jobs run. Returns false if it's not known yet
+    bool getSdUsage(uint64_t& total, uint64_t& used);
+
 private:
     typedef struct {
         WebService* web;
@@ -116,6 +122,12 @@ private:
     PairingManager pairing;
     std::atomic<bool> devMode{false};
     std::atomic<bool> pendingRestart{false};
+
+    // Only used from the httpd task
+    uint64_t sdTotal = 0;
+    uint64_t sdUsed = 0;
+    uint32_t sdUsageAt = 0;
+    bool sdUsageKnown = false;
 
     Route routes[WEB_MAX_ROUTES] = {};
     size_t routeCount = 0;

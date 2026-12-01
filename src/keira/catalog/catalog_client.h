@@ -28,6 +28,8 @@
 #define CATALOG_HTTP_TIMEOUT       10000
 #define CATALOG_HTTP_TIMEOUT_SHORT 5000 // For small files like short manifests
 #define CATALOG_JSON_MAX           65536
+#define CATALOG_WRITE_ATTEMPTS     3
+#define CATALOG_LISTING_MAX        (512 * 1024) // listing.json has every item of a kind
 
 // Execution file types
 typedef enum { EXEC_TYPE_UNKNOWN, EXEC_TYPE_LUA, EXEC_TYPE_BINARY, EXEC_TYPE_ARCHIVE, EXEC_TYPE_IMAGE } ExecutionType;
@@ -72,6 +74,13 @@ typedef enum {
     CATALOG_ERR_NOT_INSTALLED,
 } CatalogError;
 
+// An installed item with a newer version in the catalog
+typedef struct {
+    catalog_entry entry; // installed manifest
+    String installed; // version on Lilka, "" if it was installed before versions were recorded
+    String latest; // version in the catalog
+} catalog_update;
+
 // Called while downloading: file name, bytes done, total bytes (0 if unknown)
 typedef std::function<void(const String& file, size_t done, size_t total)> CatalogProgress;
 
@@ -85,6 +94,7 @@ public:
     static String categoryDir(CatalogCategory cat);
     static String entryDir(CatalogCategory cat, const String& id);
     static String manifestCachePath(CatalogCategory cat, const String& id);
+    static String versionPath(CatalogCategory cat, const String& id);
     static String entryFilePath(const catalog_entry& entry);
 
     // Ids and file names come from the network and become SD paths: no slashes, no leading dot, no control chars
@@ -120,6 +130,18 @@ public:
     static bool isInstalled(const catalog_entry& entry);
     // Reads the cached manifest of an installed entry
     static bool readInstalled(CatalogCategory cat, const String& id, catalog_entry& entry);
+    // Version recorded at install ("" if unknown, e.g. installed by older firmware)
+    static String installedVersion(CatalogCategory cat, const String& id);
+    // Install time (mtime of the cached manifest), 0 if unknown
+    static uint32_t installedAt(CatalogCategory cat, const String& id);
+    // Latest approved version from the catalog's versions.json, "" if unavailable
+    static String latestVersion(CatalogCategory cat, const String& id);
+    static bool isVersion(const String& version);
+    // Orders versions like the catalog API: 1.10 > 1.9 > 1.9-beta, "v" and "+build" ignored.
+    // Returns -1, 0 or 1, or 2 when either side isn't a dotted version
+    static int compareVersions(const String& a, const String& b);
+    // Installed items with a newer version in the catalog. Reads listing.json, one request per kind
+    static CatalogError findUpdates(std::vector<catalog_update>& out, String& detail);
     static std::vector<catalog_entry> listInstalled(CatalogCategory cat);
 
 private:
@@ -127,5 +149,6 @@ private:
     // "<what>: <strerror(errno)>", also logged
     static String ioError(const String& what);
     static bool writeText(const String& path, const String& text);
+    static bool sameFile(const String& a, const String& b);
     static String readText(const String& path, size_t maxLen = CATALOG_JSON_MAX);
 };
