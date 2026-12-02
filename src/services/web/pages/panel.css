@@ -140,6 +140,23 @@ input, select {
 .list.compact li { padding: 6px 10px; }
 .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
 
+.editor {
+    display: block;
+    width: 100%;
+    min-height: 300px;
+    height: calc(100vh - 160px);
+    resize: vertical;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px;
+    tab-size: 4;
+}
+.editor:focus { outline: none; border-color: var(--accent); }
+#ed-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .combo { display: flex; gap: 10px; margin: 16px 0; }
 .key {
     display: inline-flex;

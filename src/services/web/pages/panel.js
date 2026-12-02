@@ -21,6 +21,8 @@ const STRINGS = {
         installing: 'Installing…', denied: 'Pairing was denied on Lilka', expired: 'Time ran out, try again',
         pairing_locked: 'Too many wrong combos, wait a minute', pairing_busy: 'This computer already waits for pairing',
         clients_full: 'Too many paired browsers, remove one on Lilka', restarting: 'Firmware written, Lilka restarts…',
+        edit: 'Edit', back: '← Back', save: 'Save', saved: 'Saved', unsaved: 'Unsaved changes',
+        confirmDiscard: 'Discard unsaved changes?', badJson: 'Invalid JSON: {0}',
         ip: 'IP', version: 'Keira', model: 'Model', uptime: 'Uptime', memory: 'Free memory', sd: 'SD card', app: 'On screen',
     },
     uk: {
@@ -41,6 +43,8 @@ const STRINGS = {
         installing: 'Встановлення…', denied: 'На Лілці відхилили запит', expired: 'Час вийшов, спробуйте ще',
         pairing_locked: 'Забагато невірних комбінацій, зачекайте хвилину', pairing_busy: "Цей комп'ютер уже чекає підключення",
         clients_full: 'Забагато браузерів, видаліть один на Лілці', restarting: 'Прошивку записано, Лілка перезавантажується…',
+        edit: 'Редагувати', back: '← Назад', save: 'Зберегти', saved: 'Збережено', unsaved: 'Є незбережені зміни',
+        confirmDiscard: 'Відкинути незбережені зміни?', badJson: 'Невірний JSON: {0}',
         ip: 'IP', version: 'Keira', model: 'Модель', uptime: 'Працює', memory: "Вільна пам'ять", sd: 'SD-карта', app: 'На екрані',
     },
 };
@@ -94,9 +98,10 @@ async function call(method, path, body) {
 //============================================================================
 
 function showSection(name) {
-    for (const id of ['pair', 'files', 'apps', 'device']) $(id).hidden = id !== name;
+    for (const id of ['pair', 'files', 'editor', 'apps', 'device']) $(id).hidden = id !== name;
     $('tabs').hidden = name === 'pair';
-    for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('active', b.dataset.tab === name);
+    const tab = name === 'editor' ? 'files' : name;
+    for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('active', b.dataset.tab === tab);
     if (name === 'files') loadFiles();
     if (name === 'apps') loadApps();
     if (name === 'device') loadDevice();
@@ -135,7 +140,7 @@ $('pair-btn').onclick = async () => {
     $('pair-error').hidden = false;
 };
 
-for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => showSection(b.dataset.tab);
+for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => leaveEditor() && showSection(b.dataset.tab);
 
 //============================================================================
 // Files
@@ -145,6 +150,9 @@ let cwd = '/sd';
 const RUNNABLE = /\.(lua|bin|nes|rom|mp3|wav|mod|aac|flac|lt|png|jpe?g|gif|bmp)$/i;
 // Lua files here are apps; Lua wallpapers come from the catalog (Apps tab)
 const WALLPAPER = /\.(png|jpe?g|gif|bmp)$/i;
+const EDITABLE = /\.(txt|lua|md|json|version)$/i;
+// The whole file sits in a textarea and goes back in one request, so keep it small
+const EDIT_MAX = 256 * 1024;
 const join = (dir, name) => (dir === '/' ? '' : dir) + '/' + name;
 const parent = (path) => path.substring(0, path.lastIndexOf('/')) || '/';
 const q = encodeURIComponent;
@@ -170,6 +178,9 @@ async function loadFiles(path) {
         const actions = el('span', { class: 'actions' });
         if (!e.dir && RUNNABLE.test(e.name)) actions.append(el('button', { class: 'btn small', onclick: () => runPath(full) }, t('run')));
         if (!e.dir && WALLPAPER.test(e.name)) actions.append(el('button', { class: 'btn small', onclick: () => wallpaperPath(full) }, t('setWallpaper')));
+        if (!e.dir && EDITABLE.test(e.name) && e.size <= EDIT_MAX) {
+            actions.append(el('button', { class: 'btn small', onclick: () => editPath(full) }, t('edit')));
+        }
         if (!e.dir) actions.append(el('button', { class: 'btn small', onclick: () => downloadPath(full, e.name) }, t('download')));
         if (cwd !== '/') {
             actions.append(el('button', { class: 'btn small', onclick: () => renamePath(full, e.name) }, t('rename')));
@@ -253,6 +264,82 @@ $('fs-upload').onchange = async (ev) => {
     bar.firstChild.style.width = '0';
     loadFiles();
 };
+
+//============================================================================
+// Text editor
+//============================================================================
+
+let editorPath = null; // null when the editor is closed
+let editorOriginal = '';
+
+const editorDirty = () => editorPath !== null && $('ed-text').value !== editorOriginal;
+
+// Closes the editor. False if the user wants to keep unsaved changes
+function leaveEditor() {
+    if (editorDirty() && !confirm(t('confirmDiscard'))) return false;
+    editorPath = null;
+    return true;
+}
+
+function updateEditorState() {
+    $('ed-state').textContent = editorDirty() ? t('unsaved') : '';
+}
+
+async function editPath(path) {
+    const res = await call('GET', '/fs/file?path=' + q(path));
+    if (!res.ok) return toast(errorText(res), true);
+    const text = await res.data.text();
+    editorPath = path;
+    editorOriginal = text;
+    $('ed-path').textContent = path;
+    $('ed-text').value = text;
+    updateEditorState();
+    showSection('editor');
+    $('ed-text').focus();
+    $('ed-text').setSelectionRange(0, 0);
+}
+
+async function saveEditor() {
+    if (editorPath === null || $('ed-save').disabled) return;
+    const text = $('ed-text').value;
+    if (/\.json$/i.test(editorPath)) {
+        try {
+            JSON.parse(text);
+        } catch (e) {
+            return toast(t('badJson', e.message), true);
+        }
+    }
+    $('ed-save').disabled = true;
+    const blob = new Blob([text], { type: 'text/plain' });
+    const res = await Lilka.upload('PUT', '/fs/file?overwrite=1&path=' + q(editorPath), blob);
+    $('ed-save').disabled = false;
+    if (res.status === 401) {
+        Lilka.setToken('');
+        return showPairing();
+    }
+    if (!res.ok) return toast(res.data ? errorText(res) : t('failed', res.status), true);
+    editorOriginal = text;
+    updateEditorState();
+    toast(t('saved'));
+}
+
+$('ed-back').onclick = () => leaveEditor() && showSection('files');
+$('ed-save').onclick = saveEditor;
+$('ed-text').addEventListener('input', updateEditorState);
+$('ed-text').addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+        ev.preventDefault();
+        saveEditor();
+    } else if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        // Indent instead of leaving the field. execCommand keeps the browser's undo history
+        ev.preventDefault();
+        if (!document.execCommand('insertText', false, '    ')) ev.target.setRangeText('    ', ev.target.selectionStart, ev.target.selectionEnd, 'end');
+        updateEditorState();
+    }
+});
+window.addEventListener('beforeunload', (ev) => {
+    if (editorDirty()) ev.preventDefault();
+});
 
 //============================================================================
 // Apps

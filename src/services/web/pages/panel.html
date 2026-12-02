@@ -46,6 +46,16 @@
     <ul id="fs-list" class="list"></ul>
   </section>
 
+  <section id="editor" hidden>
+    <div class="toolbar">
+      <button id="ed-back" class="btn" data-t="back">← Back</button>
+      <code id="ed-path" class="grow"></code>
+      <span id="ed-state" class="muted"></span>
+      <button id="ed-save" class="btn primary" data-t="save">Save</button>
+    </div>
+    <textarea id="ed-text" class="editor" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+  </section>
+
   <section id="apps" hidden>
     <div class="toolbar">
       <h2 data-t="installed">Installed</h2>
