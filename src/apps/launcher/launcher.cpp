@@ -59,6 +59,15 @@
 #include "apps/icons/settings.h"
 #include "apps/icons/info.h"
 #include "apps/icons/app_group.h"
+#include "apps/icons/wifi_3.h"
+#include "apps/icons/music.h"
+#include "apps/icons/hdd.h"
+#include "apps/icons/bin.h"
+#include "apps/icons/display.h"
+#include "apps/icons/services.h"
+#include "apps/icons/statusbar.h"
+#include "apps/icons/reset.h"
+#include "apps/icons/reboot.h"
 
 // Libs
 #include <WiFi.h> // for setWiFiTxPower
@@ -188,7 +197,8 @@ void LauncherApp::run() {
                             ),
                             ITEM::MENU(K_S_LAUNCHER_WIFI_NETWORKS, [this]() { this->wifiManager(); }),
                             ITEM::MENU(K_S_LAUNCHER_WIFI_TX_POWER, [this]() { this->setWiFiTxPower(); }),
-                        }
+                        },
+                        &wifi_3_img
                     ),
                     ITEM::SUBMENU(
                         K_S_LAUNCHER_SD,
@@ -202,16 +212,18 @@ void LauncherApp::run() {
                             ),
                             ITEM::MENU(K_S_LAUNCHER_SD_FORMAT, [this]() { this->formatSD(); }),
                             ITEM::MENU(K_S_LAUNCHER_SD_SPEED, [this]() { this->setSpiSDSpeed(); }),
-                        }
+                        },
+                        &sdcard_img
                     ),
                     ITEM::SUBMENU(
                         K_S_LAUNCHER_DISPLAY,
                         {
                             ITEM::MENU(K_S_LAUNCHER_DISPLAY_SPEED, [this]() { this->setDisplaySpeed(); }),
                             ITEM::MENU(K_S_LAUNCHER_DISPLAY_SPI_MODE, [this]() { this->setDisplaySpiMode(); }),
-                        }
+                        },
+                        &display_img
                     ),
-                    ITEM::MENU(K_S_LAUNCHER_SOUND, [this]() { this->runApp<SoundConfigApp>(); }),
+                    ITEM::MENU(K_S_LAUNCHER_SOUND, [this]() { this->runApp<SoundConfigApp>(); }, &music_img),
                     ITEM::SUBMENU(
                         K_S_LAUNCHER_SERVICES,
                         {
@@ -377,7 +389,8 @@ void LauncherApp::run() {
                                     ),
                                 }
                             ),
-                        }
+                        },
+                        &services_img
                     ),
                     ITEM::SUBMENU(
                         K_S_LAUNCHER_STATUSBAR,
@@ -484,24 +497,27 @@ void LauncherApp::run() {
                                     }
                                 }
                             ),
-                        }
+                        },
+                        &statusbar_img
                     ),
                     ITEM::SUBMENU(
                         K_S_LAUNCHER_MULTIBOOT,
                         {
                             ITEM::MENU(K_S_LAUNCHER_MULTIBOOT_OTA, [this]() { this->runApp<MultiBootApp>(); }),
-                        }
+                        },
+                        &hdd_img
                     ),
                     ITEM::SUBMENU(
                         K_S_LAUNCHER_ABOUT,
                         {
                             ITEM::MENU(K_S_OS_NAME, [this]() { this->about(); }),
                             ITEM::MENU(K_S_LAUNCHER_DEVICE_INFO, [this]() { this->info(); }),
-                        }
+                        },
+                        &info_img
                     ),
-                    ITEM::MENU(K_S_LAUNCHER_KEIRA_UPDATE, [this]() { this->runApp<KeiraUpdateApp>(); }),
-                    ITEM::MENU(K_S_LAUNCHER_FACTORY_RESET, [this]() { this->factoryReset(); }),
-                    ITEM::MENU(K_S_LAUNCHER_REBOOT, []() { esp_restart(); }),
+                    ITEM::MENU(K_S_LAUNCHER_KEIRA_UPDATE, [this]() { this->runApp<KeiraUpdateApp>(); }, &bin_img),
+                    ITEM::MENU(K_S_LAUNCHER_FACTORY_RESET, [this]() { this->factoryReset(); }, &reset_img),
+                    ITEM::MENU(K_S_LAUNCHER_REBOOT, []() { esp_restart(); }, &reboot_img),
                 },
                 &settings_img,
                 lilka::colors::Orchid

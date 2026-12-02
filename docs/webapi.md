@@ -2,7 +2,7 @@
 
 The web service (Settings → Services → Web) serves three things on port 80:
 
-- `/` — a small panel that works without internet: files, installed catalog items, device info, firmware update
+- `/` — a small panel that works without internet: files (with a text editor for .txt, .lua, .md, .json and .version), installed catalog items, device info, firmware update
 - `/bridge` — a popup page that lets `https://catalog.lilka.dev` control this Lilka (see [Bridge](#bridge))
 - `/api/v1/*` — the JSON API below
 
