@@ -103,6 +103,18 @@ h2 { font-size: 16px; margin: 0 0 10px; }
 .btn.ghost { border-color: transparent; }
 .btn.small { padding: 2px 8px; font-size: 13px; }
 .btn:disabled { opacity: .5; cursor: default; }
+.btn.icon { width: 34px; height: 34px; padding: 0; justify-content: center; }
+.list .btn.icon { width: 30px; height: 30px; }
+.ico {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
 
 .field { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
 input, select {
@@ -134,27 +146,69 @@ input, select {
 .list li:first-child { border-top: 0; }
 .list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .name a { color: inherit; font-weight: 600; text-decoration: none; }
+.list .name.entry { display: flex; align-items: center; gap: 8px; }
+.list .name.entry .ico { color: var(--muted); }
+.list .name.entry .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.list .name.entry a.label:not(.dir) { font-weight: normal; }
+.list li.openable { cursor: pointer; }
+.list li.openable:hover { background: var(--bg); }
+.list li.openable:hover .label { text-decoration: underline; }
 .list .size { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
 .list .actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .list .empty { color: var(--muted); justify-content: center; padding: 24px; }
 .list.compact li { padding: 6px 10px; }
 .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
 
-.editor {
-    display: block;
-    width: 100%;
+.editor-box {
+    display: flex;
+    height: calc(100vh - 190px);
     min-height: 300px;
-    height: calc(100vh - 160px);
-    resize: vertical;
-    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    color: var(--text);
     background: var(--card);
     border: 1px solid var(--line);
     border-radius: 12px;
+    overflow: hidden;
+}
+.editor-box:focus-within { border-color: var(--accent); }
+.editor,
+.editor-lines,
+.editor-measure {
+    margin: 0;
     padding: 12px;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     tab-size: 4;
 }
-.editor:focus { outline: none; border-color: var(--accent); }
+.editor {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    resize: none;
+    color: var(--text);
+    background: none;
+    border: 0;
+    outline: none;
+}
+/* Extra bottom padding lets the gutter scroll as far as the textarea with its scrollbar */
+.editor-lines {
+    padding: 12px 8px 40px 12px;
+    color: var(--muted);
+    background: var(--bg);
+    border-right: 1px solid var(--line);
+    text-align: right;
+    overflow: hidden;
+    user-select: none;
+}
+/* Hidden copy of the text, laid out like the wrapping textarea to count rows per line */
+.editor-measure {
+    position: absolute;
+    left: -10000px;
+    top: 0;
+    padding: 0;
+    visibility: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+.editor-status { font-size: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.btn.active { color: var(--accent); border-color: var(--accent); }
 #ed-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .combo { display: flex; gap: 10px; margin: 16px 0; }
@@ -192,7 +246,8 @@ code { font-size: 13px; }
 }
 .toast.bad { background: var(--danger); color: #fff; }
 
+/* Rows with text buttons (Apps) wrap on phones; icon rows fit on one line */
 @media (max-width: 560px) {
-    .list li { flex-wrap: wrap; }
-    .list .actions { width: 100%; justify-content: flex-start; }
+    .list li:not(:has(.btn.icon)) { flex-wrap: wrap; }
+    .list li:not(:has(.btn.icon)) .actions { width: 100%; justify-content: flex-start; }
 }
