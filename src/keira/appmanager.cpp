@@ -197,3 +197,69 @@ void AppManager::startToast(String message, uint64_t duration) {
 
     KMTX_UNLOCK(toast.mtx);
 }
+
+uint32_t AppManager::requestLaunch(App* app) {
+    KMTX_LOCK(launchMtx);
+    if (pendingLaunch) {
+        KMTX_UNLOCK(launchMtx);
+        delete app;
+        return 0;
+    }
+    pendingLaunch = app;
+    // Id 0 means "busy", skip it on overflow
+    lastLaunchId = lastLaunchId == UINT32_MAX ? 1 : lastLaunchId + 1;
+    pendingLaunchId = lastLaunchId;
+    uint32_t id = pendingLaunchId;
+    KMTX_UNLOCK(launchMtx);
+    return id;
+}
+
+bool AppManager::isLaunchPending(uint32_t id) {
+    KMTX_LOCK(launchMtx);
+    bool pending = pendingLaunch && pendingLaunchId == id;
+    KMTX_UNLOCK(launchMtx);
+    return pending;
+}
+
+bool AppManager::cancelLaunch(uint32_t id) {
+    KMTX_LOCK(launchMtx);
+    if (!pendingLaunch || pendingLaunchId != id) {
+        KMTX_UNLOCK(launchMtx);
+        return false;
+    }
+    App* app = pendingLaunch;
+    pendingLaunch = NULL;
+    pendingLaunchId = 0;
+    KMTX_UNLOCK(launchMtx);
+    delete app;
+    return true;
+}
+
+App* AppManager::takeLaunchRequest(const App* caller) {
+    KMTX_LOCK(launchMtx);
+    bool pending = pendingLaunch != NULL;
+    KMTX_UNLOCK(launchMtx);
+    if (!pending) return NULL;
+
+    // Only the top app may take it: the panel also calls queueDraw(), and an app that is about to
+    // be covered by another spawn must not spawn on top of it
+    KMTX_LOCK(ThreadManager::lock);
+    bool isTop = !threads.empty() && threads.back() == caller && threadsToRun.empty();
+    KMTX_UNLOCK(ThreadManager::lock);
+    if (!isTop) return NULL;
+
+    // Never hold both locks at once. The slot could be cancelled meanwhile, then app is NULL
+    KMTX_LOCK(launchMtx);
+    App* app = pendingLaunch;
+    pendingLaunch = NULL;
+    pendingLaunchId = 0;
+    KMTX_UNLOCK(launchMtx);
+    return app;
+}
+
+String AppManager::getTopAppName() {
+    KMTX_LOCK(ThreadManager::lock);
+    String name = threads.empty() ? "" : threads.back()->getName();
+    KMTX_UNLOCK(ThreadManager::lock);
+    return name;
+}

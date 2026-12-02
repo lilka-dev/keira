@@ -59,6 +59,16 @@ void MDNSService::startMDNS() {
     mdns_service_add(NULL, "_ftp", "_tcp", 21, NULL, 0);
     mdns_service_add(NULL, "_telnet", "_tcp", 23, NULL, 0);
 
+    // Lets tools find Lilkas on the network and tell which web API they speak
+    String version = ksystem.getVersionStr();
+    mdns_txt_item_t lilkaTxt[] = {
+        {"api", "1"},
+        {"ver", version.c_str()},
+        {"name", hostname.c_str()},
+        {"path", "/"},
+    };
+    mdns_service_add(NULL, "_lilka", "_tcp", 80, lilkaTxt, sizeof(lilkaTxt) / sizeof(lilkaTxt[0]));
+
     mdnsStarted = true;
 }
 
