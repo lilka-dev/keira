@@ -227,10 +227,11 @@ int StatusBarApp::drawNetwork(lilka::Canvas* canvas) {
 
 int StatusBarApp::drawBattery(lilka::Canvas* canvas) {
     auto level = lilka::battery.readLevel();
+    auto status = lilka::battery.getStatus();
     auto xOffset = 0;
     const uint16_t* icon = nullptr;
     if (batteryMode == 1 || batteryMode == 2) {
-        if (level == -1) {
+        if (status == lilka::BATTERY_STATUS_NOT_PRESENT || level == -1) {
             icon = battery_absent_img;
         } else if (level <= 10) {
             icon = battery_danger_img;
@@ -242,16 +243,10 @@ int StatusBarApp::drawBattery(lilka::Canvas* canvas) {
     if (icon) {
         canvas->draw16bitRGBBitmapWithTranColor(xOffset, 0, icon, lilka::colors::Fuchsia, 16, 24);
         if (level > -1) {
-            // clang-format off
             auto fullHeight = 14;
             auto filledHeight = std::max(1, fullHeight * level / 100);
-            auto color = level > 50
-                ? lilka::colors::Green
-                : level > 20
-                    ? lilka::colors::Yellow
-                    : lilka::colors::Red;
+            auto color = STATUSBAR_BATTERY_COLOR(status, level);
             canvas->fillRect(xOffset + 4, fullHeight - filledHeight + 6, 8, filledHeight, color);
-            // clang-format on
         }
         xOffset += 18;
     }
@@ -268,9 +263,13 @@ int StatusBarApp::drawBattery(lilka::Canvas* canvas) {
 
     if (batteryMode == 4) {
         canvas->setCursor(xOffset, 17);
-        uint16_t raw = lilka::battery.readRawValue();
-        float voltage = (float)raw / 4095.0 * LILKA_BATTERY_MAX_MEASURABLE_VOLTAGE;
-        canvas->print(String(voltage, 2) + "v");
+        uint32_t voltageMv = lilka::battery.readVoltage();
+        if (voltageMv > 0) {
+            float voltage = voltageMv / 1000.0f;
+            canvas->print(String(voltage, 2) + "v");
+        } else {
+            canvas->print("N/A");
+        }
         xOffset = canvas->getCursorX() + 2;
     }
     return xOffset;
