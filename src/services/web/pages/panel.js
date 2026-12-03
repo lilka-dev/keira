@@ -22,7 +22,8 @@ const STRINGS = {
         pairing_locked: 'Too many wrong combos, wait a minute', pairing_busy: 'This computer already waits for pairing',
         clients_full: 'Too many paired browsers, remove one on Lilka', restarting: 'Firmware written, Lilka restarts…',
         edit: 'Edit', back: '← Back', save: 'Save', saved: 'Saved', unsaved: 'Unsaved changes',
-        confirmDiscard: 'Discard unsaved changes?', badJson: 'Invalid JSON: {0}',
+        confirmDiscard: 'Discard unsaved changes?', badJson: 'Invalid JSON: {0}', wrap: 'Wrap lines',
+        edStatus: 'Ln {0}, Col {1} · {2} lines · {3}',
         ip: 'IP', version: 'Keira', model: 'Model', uptime: 'Uptime', memory: 'Free memory', sd: 'SD card', app: 'On screen',
     },
     uk: {
@@ -44,7 +45,8 @@ const STRINGS = {
         pairing_locked: 'Забагато невірних комбінацій, зачекайте хвилину', pairing_busy: "Цей комп'ютер уже чекає підключення",
         clients_full: 'Забагато браузерів, видаліть один на Лілці', restarting: 'Прошивку записано, Лілка перезавантажується…',
         edit: 'Редагувати', back: '← Назад', save: 'Зберегти', saved: 'Збережено', unsaved: 'Є незбережені зміни',
-        confirmDiscard: 'Відкинути незбережені зміни?', badJson: 'Невірний JSON: {0}',
+        confirmDiscard: 'Відкинути незбережені зміни?', badJson: 'Невірний JSON: {0}', wrap: 'Переносити рядки',
+        edStatus: 'Рядок {0}, стовпець {1} · рядків: {2} · {3}',
         ip: 'IP', version: 'Keira', model: 'Модель', uptime: 'Працює', memory: "Вільна пам'ять", sd: 'SD-карта', app: 'На екрані',
     },
 };
@@ -66,6 +68,48 @@ function el(tag, attrs, ...children) {
     }
     for (const c of children) if (c !== null && c !== undefined) node.append(c);
     return node;
+}
+
+// Outline icons on a 24x24 grid, drawn with currentColor so they follow the button's colour
+const ICONS = {
+    up: ['M12 19V5', 'M5 12l7-7 7 7'],
+    folder: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
+    file: ['M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z', 'M14 3v6h6'],
+    folderPlus: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M12 10v6', 'M9 13h6'],
+    upload: ['M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2', 'M12 15V4', 'M7 9l5-5 5 5'],
+    download: ['M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2', 'M12 4v11', 'M7 10l5 5 5-5'],
+    run: ['M7 4v16l13-8z'],
+    edit: ['M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z', 'M14 3v6h6', 'M8 13h8', 'M8 17h5'],
+    wallpaper: ['M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', 'M4 16l5-5 4 4 2-2 5 5', 'M15 8h.01'],
+    rename: ['M4 20h4L19 9a2.83 2.83 0 0 0-4-4L4 16z', 'M13.5 6.5l4 4'],
+    wrap: ['M4 6h16', 'M4 12h13a3 3 0 0 1 0 6h-4', 'M15 16l-2 2 2 2', 'M4 18h5'],
+    delete: ['M4 7h16', 'M10 11v6', 'M14 11v6', 'M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12', 'M9 7V4h6v3'],
+};
+
+function icon(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'ico');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of ICONS[name]) {
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', d);
+        svg.append(path);
+    }
+    return svg;
+}
+
+// Icon-only button; the label becomes its tooltip and accessible name
+function iconButton(name, label, onclick, extraClass) {
+    return el('button', { class: 'btn icon' + (extraClass ? ' ' + extraClass : ''), title: label, 'aria-label': label, onclick }, icon(name));
+}
+
+// Same for a button that's already in the page
+function setIcon(node, name, label) {
+    node.replaceChildren(icon(name), ...[...node.children].filter((c) => c.tagName === 'INPUT'));
+    node.title = label;
+    node.setAttribute('aria-label', label);
 }
 
 let toastTimer;
@@ -172,21 +216,25 @@ async function loadFiles(path) {
     if (!entries.length) list.append(el('li', { class: 'empty' }, t('empty')));
     for (const e of entries) {
         const full = join(cwd, e.name);
-        const name = e.dir
-            ? el('a', { href: '#', onclick: (ev) => (ev.preventDefault(), loadFiles(full)) }, '📁 ' + e.name)
-            : e.name;
+        const editable = !e.dir && EDITABLE.test(e.name) && e.size <= EDIT_MAX;
+        // Folders open, editable files open in the editor; a click anywhere on the row does it
+        const open = e.dir ? () => loadFiles(full) : editable ? () => editPath(full) : null;
+        const label = open
+            ? el('a', { href: '#', class: e.dir ? 'label dir' : 'label', onclick: (ev) => (ev.preventDefault(), open()) }, e.name)
+            : el('span', { class: 'label' }, e.name);
+        if (editable) label.title = t('edit');
+        const name = el('span', { class: 'name entry' }, icon(e.dir ? 'folder' : editable ? 'edit' : 'file'), label);
         const actions = el('span', { class: 'actions' });
-        if (!e.dir && RUNNABLE.test(e.name)) actions.append(el('button', { class: 'btn small', onclick: () => runPath(full) }, t('run')));
-        if (!e.dir && WALLPAPER.test(e.name)) actions.append(el('button', { class: 'btn small', onclick: () => wallpaperPath(full) }, t('setWallpaper')));
-        if (!e.dir && EDITABLE.test(e.name) && e.size <= EDIT_MAX) {
-            actions.append(el('button', { class: 'btn small', onclick: () => editPath(full) }, t('edit')));
-        }
-        if (!e.dir) actions.append(el('button', { class: 'btn small', onclick: () => downloadPath(full, e.name) }, t('download')));
+        if (!e.dir && RUNNABLE.test(e.name)) actions.append(iconButton('run', t('run'), () => runPath(full)));
+        if (!e.dir && WALLPAPER.test(e.name)) actions.append(iconButton('wallpaper', t('setWallpaper'), () => wallpaperPath(full)));
+        if (!e.dir) actions.append(iconButton('download', t('download'), () => downloadPath(full, e.name)));
         if (cwd !== '/') {
-            actions.append(el('button', { class: 'btn small', onclick: () => renamePath(full, e.name) }, t('rename')));
-            actions.append(el('button', { class: 'btn small danger', onclick: () => deletePath(full, e) }, t('delete')));
+            actions.append(iconButton('rename', t('rename'), () => renamePath(full, e.name)));
+            actions.append(iconButton('delete', t('delete'), () => deletePath(full, e), 'danger'));
         }
-        list.append(el('li', {}, el('span', { class: 'name' }, name), el('span', { class: 'size' }, Lilka.formatSize(e.size)), actions));
+        const row = el('li', open ? { class: 'openable' } : {}, name, el('span', { class: 'size' }, Lilka.formatSize(e.size)), actions);
+        if (open) row.addEventListener('click', (ev) => !ev.target.closest('a, button') && open());
+        list.append(row);
     }
     $('fs-up').disabled = cwd === '/';
     $('fs-mkdir').disabled = cwd === '/';
@@ -285,6 +333,80 @@ function updateEditorState() {
     $('ed-state').textContent = editorDirty() ? t('unsaved') : '';
 }
 
+// Line numbers in the gutter. With wrapping a long line takes several rows, so its number is followed
+// by blank rows. How many comes from laying the lines out in a hidden copy as wide as the textarea
+let linesFrame = 0;
+function updateLines() {
+    cancelAnimationFrame(linesFrame);
+    linesFrame = requestAnimationFrame(drawLines);
+}
+
+function drawLines() {
+    const ta = $('ed-text');
+    if (!ta.clientWidth) return; // Editor hidden, nothing to lay out
+    const lines = ta.value.split('\n');
+    let rows = lines.map(() => 1);
+    if (ta.wrap === 'soft') {
+        const style = getComputedStyle(ta);
+        const box = $('ed-measure');
+        box.style.width = ta.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + 'px';
+        const copy = document.createDocumentFragment();
+        for (const line of lines) copy.append(el('div', {}, line || ' '));
+        box.replaceChildren(copy);
+        const lineHeight = parseFloat(style.lineHeight);
+        rows = [...box.children].map((d) => Math.max(1, Math.round(d.getBoundingClientRect().height / lineHeight)));
+        box.replaceChildren();
+    }
+    $('ed-lines').textContent = rows.map((r, i) => i + 1 + '\n'.repeat(r - 1)).join('\n');
+    $('ed-lines').scrollTop = ta.scrollTop;
+}
+
+function updateStatus() {
+    const ta = $('ed-text');
+    const before = ta.value.slice(0, ta.selectionStart).split('\n');
+    const size = Lilka.formatSize(new Blob([ta.value]).size); // UTF-8 bytes, as stored on the card
+    const lines = ta.value.split('\n').length;
+    $('ed-status').textContent = t('edStatus', before.length, before[before.length - 1].length + 1, lines, size);
+}
+
+// Wrapping is remembered per extension; prose wraps by default, code doesn't
+const wrapKey = (path) => 'lilka.wrap.' + (/\.([^./]+)$/.exec(path) || ['', ''])[1].toLowerCase();
+function wrapPreference(path) {
+    try {
+        const saved = localStorage.getItem(wrapKey(path));
+        if (saved !== null) return saved === '1';
+    } catch (e) {
+        // No storage: use the default
+    }
+    return /\.(txt|md)$/i.test(path);
+}
+
+function setWrap(on) {
+    $('ed-text').wrap = on ? 'soft' : 'off';
+    $('ed-box').classList.toggle('wrap', on);
+    $('ed-wrap').classList.toggle('active', on);
+    $('ed-wrap').setAttribute('aria-pressed', String(on));
+    updateLines();
+}
+
+// Types text at the cursor. execCommand keeps the browser's undo history
+function insertText(ta, text) {
+    if (!document.execCommand('insertText', false, text)) ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
+}
+
+// Removes one indent level (4 spaces or a tab) from the cursor's line
+function outdent(ta) {
+    const pos = ta.selectionStart;
+    const lineStart = ta.value.lastIndexOf('\n', pos - 1) + 1;
+    const m = /^( {1,4}|\t)/.exec(ta.value.slice(lineStart));
+    if (!m) return;
+    const n = m[0].length;
+    ta.setSelectionRange(lineStart, lineStart + n);
+    if (!document.execCommand('delete')) ta.setRangeText('', lineStart, lineStart + n, 'end');
+    const caret = Math.max(lineStart, pos - n);
+    ta.setSelectionRange(caret, caret);
+}
+
 async function editPath(path) {
     const res = await call('GET', '/fs/file?path=' + q(path));
     if (!res.ok) return toast(errorText(res), true);
@@ -293,10 +415,14 @@ async function editPath(path) {
     editorOriginal = text;
     $('ed-path').textContent = path;
     $('ed-text').value = text;
+    setWrap(wrapPreference(path));
     updateEditorState();
+    updateLines();
     showSection('editor');
     $('ed-text').focus();
     $('ed-text').setSelectionRange(0, 0);
+    $('ed-text').scrollTop = 0;
+    updateStatus();
 }
 
 async function saveEditor() {
@@ -325,16 +451,37 @@ async function saveEditor() {
 
 $('ed-back').onclick = () => leaveEditor() && showSection('files');
 $('ed-save').onclick = saveEditor;
-$('ed-text').addEventListener('input', updateEditorState);
+$('ed-wrap').onclick = () => {
+    const on = $('ed-text').wrap !== 'soft';
+    setWrap(on);
+    try {
+        localStorage.setItem(wrapKey(editorPath), on ? '1' : '0');
+    } catch (e) {
+        // Not remembered, still applies now
+    }
+};
+$('ed-text').addEventListener('input', () => (updateEditorState(), updateLines(), updateStatus()));
+for (const type of ['keyup', 'click', 'select']) $('ed-text').addEventListener(type, updateStatus);
+// Width changes rewrap the text (window resize, the textarea's scrollbar appearing)
+new ResizeObserver(updateLines).observe($('ed-text'));
+$('ed-text').addEventListener('scroll', () => ($('ed-lines').scrollTop = $('ed-text').scrollTop));
 $('ed-text').addEventListener('keydown', (ev) => {
+    const ta = ev.target;
+    const plain = !ev.ctrlKey && !ev.metaKey && !ev.altKey;
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
         ev.preventDefault();
         saveEditor();
-    } else if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
-        // Indent instead of leaving the field. execCommand keeps the browser's undo history
+    } else if (ev.key === 'Tab' && plain) {
+        // Indent instead of leaving the field
         ev.preventDefault();
-        if (!document.execCommand('insertText', false, '    ')) ev.target.setRangeText('    ', ev.target.selectionStart, ev.target.selectionEnd, 'end');
-        updateEditorState();
+        ev.shiftKey ? outdent(ta) : insertText(ta, '    ');
+    } else if (ev.key === 'Enter' && plain && !ev.shiftKey && !ev.isComposing) {
+        // New line keeps the current line's indent
+        const lineStart = ta.value.lastIndexOf('\n', ta.selectionStart - 1) + 1;
+        const indent = /^[ \t]*/.exec(ta.value.slice(lineStart, ta.selectionStart))[0];
+        if (!indent) return;
+        ev.preventDefault();
+        insertText(ta, '\n' + indent);
     }
 });
 window.addEventListener('beforeunload', (ev) => {
@@ -508,6 +655,10 @@ $('fw-file').onchange = async (ev) => {
 
 for (const node of document.querySelectorAll('[data-t]')) node.textContent = t(node.dataset.t);
 document.documentElement.lang = LANG;
+setIcon($('fs-up'), 'up', t('up').replace(/^\S+\s/, ''));
+setIcon($('fs-mkdir'), 'folderPlus', t('newFolder'));
+setIcon($('fs-upload-btn'), 'upload', t('upload'));
+setIcon($('ed-wrap'), 'wrap', t('wrap'));
 
 (async () => {
     $('catalog-link').href = 'https://catalog.lilka.dev/#lilka=' + location.host;
