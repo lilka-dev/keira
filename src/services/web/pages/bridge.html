@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Lilka bridge</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><b id="dev-name">Lilka</b><span id="dev-ver" class="muted"></span></div>
+</header>
+<main>
+  <section class="card narrow">
+    <h1 id="title" data-t="title">Bridge</h1>
+    <p id="state" class="muted" data-t="waiting">Waiting for the site that opened this window…</p>
+    <div id="pair-box" hidden>
+      <p data-t="pairStep1">On Lilka open Settings → Services → Web → Web access, then press:</p>
+      <div id="pair-combo"></div>
+    </div>
+    <p class="muted" data-t="keepOpen">Keep this window open while you use the site. Closing it ends the connection.</p>
+    <button id="unpair" class="btn danger" data-t="unpair" hidden>Unpair this browser</button>
+    <h2 data-t="activity">Activity</h2>
+    <ul id="log" class="list compact"></ul>
+  </section>
+</main>
+<script src="/common.js"></script>
+<script src="/bridge.js"></script>
+</body>
+</html>

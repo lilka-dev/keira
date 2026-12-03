@@ -1,12 +1,12 @@
 #include "lilcatalog.h"
-#include <HTTPClient.h>
 #include <WiFi.h>
 #include <lilka/config.h>
 
 #include "keira/utils/mem.h"
 #include "keira/utils/defer.h"
+#include "keira/utils/string.h"
 
-LilCatalogApp::LilCatalogApp() : App(K_S_LILCATALOG_APP), currentEntry{}, iconBuffer{}, downloadBuffer{} {
+LilCatalogApp::LilCatalogApp() : App(K_S_LILCATALOG_APP), currentEntry{}, iconBuffer{} {
     setktStackSize(16384);
     path_catalog_folder = "/lilcatalog";
 }
@@ -105,29 +105,15 @@ String LilCatalogApp::httpGet(const String& url, int timeout) {
         return "";
     }
 
-    WiFiClientSecure client;
-    HTTPClient http;
-
-    client.setInsecure();
-    http.begin(client, url);
-    http.setTimeout(timeout);
-
-    int httpCode = http.GET();
-    String result = "";
-
-    if (httpCode == HTTP_CODE_OK) {
-        result = http.getString();
-    } else {
+    String result = CatalogClient::httpGet(url, timeout);
+    if (result.length() == 0) {
         lilka::serial.err(
-            "HTTP GET failed: %s, code: %d, internal heap free: %u, largest block: %u",
+            "HTTP GET failed: %s, internal heap free: %u, largest block: %u",
             url.c_str(),
-            httpCode,
             heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)
         );
     }
-
-    http.end();
     return result;
 }
 
@@ -139,139 +125,7 @@ bool LilCatalogApp::httpGetBinary(const String& url, uint8_t* buffer, size_t buf
         return false;
     }
 
-    WiFiClientSecure client;
-    HTTPClient http;
-
-    client.setInsecure();
-    http.begin(client, url);
-    http.setTimeout(CATALOG_HTTP_TIMEOUT);
-
-    int httpCode = http.GET();
-
-    if (httpCode == HTTP_CODE_OK) {
-        WiFiClient* stream = http.getStreamPtr();
-        size_t remaining = bufferSize;
-
-        while (http.connected() && remaining > 0) {
-            size_t available = stream->available();
-            if (available) {
-                size_t toRead = min(available, remaining);
-                size_t actualRead = stream->readBytes(buffer + *bytesRead, toRead);
-                *bytesRead += actualRead;
-                remaining -= actualRead;
-            }
-        }
-
-        http.end();
-        return true;
-    }
-
-    http.end();
-    return false;
-}
-
-bool LilCatalogApp::downloadFile(const String& url, const String& targetPath) {
-    WiFiClientSecure client;
-    HTTPClient http;
-
-    client.setInsecure();
-    http.begin(client, url);
-    http.setTimeout(CATALOG_HTTP_TIMEOUT);
-
-    int httpCode = http.GET();
-
-    if (httpCode == HTTP_CODE_OK) {
-        String parentDir = lilka::fileutils.getParentDirectory(targetPath);
-        if (!lilka::fileutils.makePath(&SD, parentDir)) {
-            http.end();
-            return false;
-        }
-
-        fs::File file = SD.open(targetPath.c_str(), FILE_WRITE);
-        if (!file) {
-            http.end();
-            return false;
-        }
-
-        WiFiClient* stream = http.getStreamPtr();
-        size_t size = http.getSize();
-        size_t written = 0;
-
-        while (http.connected() && (written < size || size == (size_t)-1)) {
-            size_t available = stream->available();
-            if (available) {
-                size_t toRead = min(available, (size_t)CATALOG_DOWNLOAD_BUFFER_SIZE);
-                size_t actualRead = stream->readBytes(downloadBuffer, toRead);
-                file.write(downloadBuffer, actualRead);
-                written += actualRead;
-            }
-        }
-
-        file.close();
-        http.end();
-        return true;
-    }
-
-    http.end();
-    return false;
-}
-
-bool LilCatalogApp::downloadFileWithProgress(const String& url, const String& targetPath, const String& displayName) {
-    WiFiClientSecure client;
-    HTTPClient http;
-
-    client.setInsecure();
-    http.begin(client, url);
-    http.setTimeout(CATALOG_HTTP_TIMEOUT);
-
-    int httpCode = http.GET();
-
-    if (httpCode == HTTP_CODE_OK) {
-        String parentDir = lilka::fileutils.getParentDirectory(targetPath);
-        if (!lilka::fileutils.makePath(&SD, parentDir)) {
-            showAlert(K_S_LILCATALOG_ERROR_DIRETORY_CREATE);
-            http.end();
-            return false;
-        }
-
-        fs::File file = SD.open(targetPath.c_str(), FILE_WRITE);
-        if (!file) {
-            showAlert(K_S_LILCATALOG_ERROR_FILE_OPEN);
-            http.end();
-            return false;
-        }
-
-        WiFiClient* stream = http.getStreamPtr();
-        size_t size = http.getSize();
-        size_t written = 0;
-
-        lilka::ProgressDialog dialog(K_S_LILCATALOG_APP, displayName);
-
-        while (http.connected() && (written < size || size == (size_t)-1)) {
-            size_t available = stream->available();
-            if (available) {
-                size_t toRead = min(available, (size_t)CATALOG_DOWNLOAD_BUFFER_SIZE);
-                size_t actualRead = stream->readBytes(downloadBuffer, toRead);
-                file.write(downloadBuffer, actualRead);
-                written += actualRead;
-
-                if (size > 0) {
-                    int progress = written * 100 / size;
-                    dialog.setProgress(progress);
-                }
-                dialog.draw(canvas);
-                queueDraw();
-            }
-        }
-
-        file.close();
-        http.end();
-        return true;
-    }
-
-    showAlert(K_S_LILCATALOG_ERROR_CONNECTION + String(httpCode));
-    http.end();
-    return false;
+    return CatalogClient::httpGetBinary(url, buffer, bufferSize, bytesRead);
 }
 
 // ================================
@@ -342,7 +196,7 @@ bool LilCatalogApp::fetchEntryShortManifest(const String& entryId, catalog_entry
 
     // If not cached, fetch from network with shorter timeout
     if (json.length() == 0) {
-        String url = getCategoryUrl() + "/" + entryId + "/index_short.json";
+        String url = getCategoryUrl() + "/" + CatalogClient::urlSegment(entryId) + "/index_short.json";
         json = httpGet(url, CATALOG_HTTP_TIMEOUT_SHORT);
 
         // Cache for next time
@@ -375,7 +229,7 @@ bool LilCatalogApp::parseShortManifest(const String& json, catalog_entry& entry)
     }
 
     if (doc.containsKey("entryfile")) {
-        entry.entryfile.type = parseExecutionType(doc["entryfile"]["type"].as<String>());
+        entry.entryfile.type = CatalogClient::parseExecutionType(doc["entryfile"]["type"].as<String>());
         entry.entryfile.location = doc["entryfile"]["location"].as<String>();
     }
 
@@ -392,7 +246,7 @@ bool LilCatalogApp::fetchEntryManifest(const String& entryId) {
         alert.draw(canvas);
         queueDraw();
 
-        String url = getCategoryUrl() + "/" + entryId + "/index.json";
+        String url = getCategoryUrl() + "/" + CatalogClient::urlSegment(entryId) + "/index.json";
 
         json = httpGet(url);
     }
@@ -401,71 +255,18 @@ bool LilCatalogApp::fetchEntryManifest(const String& entryId) {
         return false;
     }
 
-    return parseManifest(json, currentEntry);
-}
-
-bool LilCatalogApp::parseManifest(const String& json, catalog_entry& entry) {
-    JsonDocument doc(&spiRamAllocator);
-    DeserializationError error = deserializeJson(doc, json);
-
-    if (error) {
-        return false;
-    }
-
-    entry.name = doc["name"].as<String>();
-    entry.short_description = doc["short_description"].as<String>();
-    entry.description = doc["description"].as<String>();
-    entry.author = doc["author"].as<String>();
-    entry.icon = doc["icon"].as<String>();
-    entry.icon_min = doc["icon_min"].as<String>();
-
-    if (doc.containsKey("sources")) {
-        entry.sources.type = doc["sources"]["type"].as<String>();
-        if (doc["sources"].containsKey("location")) {
-            entry.sources.origin = doc["sources"]["location"]["origin"].as<String>();
-        }
-    }
-
-    // Parse entryfile (main execution file)
-    if (doc.containsKey("entryfile")) {
-        entry.entryfile.type = parseExecutionType(doc["entryfile"]["type"].as<String>());
-        entry.entryfile.location = doc["entryfile"]["location"].as<String>();
-    }
-
-    // Parse additional files array
-    entry.files.clear();
-    if (doc.containsKey("files")) {
-        JsonArray filesArray = doc["files"].as<JsonArray>();
-        for (JsonObject fileObj : filesArray) {
-            catalog_file file;
-            file.type = parseExecutionType(fileObj["type"].as<String>());
-            file.location = fileObj["location"].as<String>();
-            if (fileObj.containsKey("description")) {
-                file.description = fileObj["description"].as<String>();
-            }
-            entry.files.push_back(file);
-        }
-    }
-
-    return true;
+    return CatalogClient::parseManifest(json, currentEntry);
 }
 
 bool LilCatalogApp::fetchIcon(const String& entryId, const String& iconMinName) {
-    String url = getCategoryUrl() + "/" + entryId + "/static/" + iconMinName;
+    String url = getCategoryUrl() + "/" + CatalogClient::urlSegment(entryId) + "/static/" +
+                 CatalogClient::urlSegment(iconMinName);
 
     size_t bytesRead = 0;
     if (httpGetBinary(url, reinterpret_cast<uint8_t*>(iconBuffer), CATALOG_ICON_SIZE, &bytesRead)) {
         return bytesRead == CATALOG_ICON_SIZE;
     }
     return false;
-}
-
-ExecutionType LilCatalogApp::parseExecutionType(const String& typeStr) {
-    if (typeStr == "lua") return EXEC_TYPE_LUA;
-    if (typeStr == "binary") return EXEC_TYPE_BINARY;
-    if (typeStr == "archive") return EXEC_TYPE_ARCHIVE;
-    if (typeStr == "image") return EXEC_TYPE_IMAGE;
-    return EXEC_TYPE_UNKNOWN;
 }
 
 FileType LilCatalogApp::executionTypeToFileType(ExecutionType type) {
@@ -598,7 +399,7 @@ void LilCatalogApp::loadCurrentIcon() {
     String iconMinName = entry.icon_min;
     if (iconMinName.isEmpty()) {
         drawLoadingAnimation();
-        String url = getCategoryUrl() + "/" + entry.id + "/index.json";
+        String url = getCategoryUrl() + "/" + CatalogClient::urlSegment(entry.id) + "/index.json";
         String json = httpGet(url);
         if (json.length() > 0) {
             JsonDocument doc(&spiRamAllocator);
@@ -749,52 +550,9 @@ bool LilCatalogApp::loadInstalledApps() {
 }
 
 void LilCatalogApp::loadInstalledEntries(CatalogCategory cat) {
-    String categoryFolder = getCategoryFolder(cat);
-    String manifestFolder = categoryFolder + CATALOG_MANIFEST_CACHE_FOLDER;
-
-    // Scan manifest cache folder for installed entries
-    if (!SD.exists(manifestFolder.c_str())) {
-        return;
+    for (const catalog_entry& entry : CatalogClient::listInstalled(cat)) {
+        entries.push_back(entry);
     }
-
-    fs::File dir = SD.open(manifestFolder.c_str());
-    if (!dir || !dir.isDirectory()) {
-        return;
-    }
-
-    fs::File file = dir.openNextFile();
-    while (file) {
-        if (!file.isDirectory()) {
-            String filename = file.name();
-            if (filename.endsWith(".json")) {
-                // Extract entry ID from filename
-                String entryId = filename.substring(0, filename.length() - 5);
-
-                // Check if this app is actually installed (has execution file)
-                String execPath = categoryFolder + "/" + entryId;
-                if (SD.exists(execPath.c_str())) {
-                    // Load manifest from cache
-                    String json = file.readString();
-                    file.close();
-
-                    catalog_entry entry;
-                    entry.id = entryId;
-                    entry.category = cat;
-                    if (parseManifest(json, entry)) {
-                        entries.push_back(entry);
-                    }
-                } else {
-                    file.close();
-                }
-            } else {
-                file.close();
-            }
-        } else {
-            file.close();
-        }
-        file = dir.openNextFile();
-    }
-    dir.close();
 }
 
 void LilCatalogApp::clearManifestCache(CatalogCategory cat) {
@@ -825,80 +583,45 @@ void LilCatalogApp::fetchEntry() {
         return;
     }
 
-    String targetDir = getEntryTargetPath();
+    lilka::ProgressDialog dialog(K_S_LILCATALOG_APP, currentEntry.name);
+    dialog.draw(canvas);
+    queueDraw();
 
-    if (!lilka::fileutils.makePath(&SD, targetDir)) {
-        showAlert(K_S_LILCATALOG_ERROR_DIRETORY_CREATE);
-        return;
+    String detail;
+    CatalogError err = CatalogClient::installEntry(
+        currentEntry,
+        [this, &dialog](const String& file, size_t done, size_t total) {
+            dialog.setMessage(file);
+            if (total > 0) dialog.setProgress(done * 100 / total);
+            dialog.draw(canvas);
+            queueDraw();
+        },
+        detail
+    );
+
+    switch (err) {
+        case CATALOG_OK:
+            showAlert(K_S_LILCATALOG_FILE_LOADING_COMPLETE);
+            showEntry();
+            break;
+        case CATALOG_ERR_NETWORK:
+            showAlert(K_S_LILCATALOG_ERROR_CONNECTION + detail);
+            break;
+        case CATALOG_ERR_NO_ENTRY:
+            showAlert(K_S_LILCATALOG_NO_BINARY);
+            break;
+        case CATALOG_ERR_IO:
+            showAlert(K_S_LILCATALOG_ERROR_FILE_OPEN);
+            break;
+        default:
+            showAlert(K_S_LILCATALOG_UNSUPPORTED_TYPE);
+            break;
     }
-
-    // Download entryfile (main file)
-    String url = getCategoryUrl() + "/" + currentEntry.id + "/static/" + currentEntry.entryfile.location;
-
-    String targetPath = getEntryExecutablePath();
-
-    if (!downloadFileWithProgress(url, targetPath, currentEntry.name)) {
-        return;
-    }
-
-    // Download additional files
-    for (const auto& file : currentEntry.files) {
-        url = getCategoryUrl() + "/" + currentEntry.id + "/static/" + file.location;
-
-        String filePath = getEntryTargetPath() + "/" + file.location;
-
-        if (!downloadFileWithProgress(url, filePath, file.location)) {
-            // Continue with other files even if one fails
-            lilka::serial.err("Failed to download: %s", file.location.c_str());
-        }
-    }
-
-    // Save manifest to cache for offline use
-    String manifestUrl = getCategoryUrl() + "/" + currentEntry.id + "/index.json";
-    String manifestJson = httpGet(manifestUrl);
-    if (manifestJson.length() > 0) {
-        saveManifestToCache(currentEntry.id, manifestJson);
-    }
-
-    showAlert(K_S_LILCATALOG_FILE_LOADING_COMPLETE);
-    showEntry();
 }
 
 void LilCatalogApp::removeEntry() {
-    String targetDir = getEntryTargetPath();
-
-    // Remove entryfile
-    String execPath = getEntryExecutablePath();
-    if (SD.exists(execPath.c_str())) {
-        SD.remove(execPath.c_str());
-    }
-
-    // Remove additional files
-    for (const auto& file : currentEntry.files) {
-        String filePath = targetDir + "/" + file.location;
-        if (SD.exists(filePath.c_str())) {
-            SD.remove(filePath.c_str());
-        }
-    }
-
-    SD.rmdir(targetDir.c_str());
-
-    // Also remove cached manifest
-    String manifestPath = getManifestCachePath(currentEntry.id);
-    if (SD.exists(manifestPath.c_str())) {
-        SD.remove(manifestPath.c_str());
-    }
-
+    CatalogClient::removeEntry(currentEntry);
     showEntry();
-}
-
-ExecutionType LilCatalogApp::detectTypeByExtension(const String& location) {
-    String loc = location;
-    loc.toLowerCase();
-    if (loc.endsWith(".lua")) return EXEC_TYPE_LUA;
-    if (loc.endsWith(".bin")) return EXEC_TYPE_BINARY;
-    if (loc.endsWith(".zip") || loc.endsWith(".tar") || loc.endsWith(".gz")) return EXEC_TYPE_ARCHIVE;
-    return EXEC_TYPE_UNKNOWN;
 }
 
 void LilCatalogApp::executeEntry() {
@@ -907,13 +630,7 @@ void LilCatalogApp::executeEntry() {
 
     // Use manifest type, but fallback to extension detection if type is ARCHIVE or UNKNOWN
     // This fixes catalog entries with wrong types (e.g. .lua marked as archive)
-    ExecutionType execType = currentEntry.entryfile.type;
-    if (execType == EXEC_TYPE_ARCHIVE || execType == EXEC_TYPE_UNKNOWN) {
-        ExecutionType detectedType = detectTypeByExtension(currentEntry.entryfile.location);
-        if (detectedType != EXEC_TYPE_UNKNOWN && detectedType != EXEC_TYPE_ARCHIVE) {
-            execType = detectedType;
-        }
-    }
+    ExecutionType execType = CatalogClient::effectiveType(currentEntry);
 
     switch (execType) {
         case EXEC_TYPE_LUA:
@@ -934,39 +651,14 @@ void LilCatalogApp::executeEntry() {
 }
 
 void LilCatalogApp::setWallpaper() {
-    ExecutionType execType = currentEntry.entryfile.type;
-    if (execType == EXEC_TYPE_UNKNOWN) {
-        execType = detectTypeByExtension(currentEntry.entryfile.location);
-    }
-    if (execType != EXEC_TYPE_LUA) {
+    ExecutionType execType = CatalogClient::effectiveType(currentEntry);
+    if (execType != EXEC_TYPE_LUA && execType != EXEC_TYPE_IMAGE) {
         showAlert(K_S_LILCATALOG_UNSUPPORTED_TYPE);
         return;
     }
 
-    String srcPath = lilka::fileutils.getCannonicalPath(&SD, getEntryExecutablePath());
-    FILE* src = fopen(srcPath.c_str(), "rb");
-    if (!src) {
-        showAlert(K_S_LILCATALOG_ERROR_FILE_OPEN);
-        return;
-    }
-    Defer closeSrc([src]() { fclose(src); });
-
-    FILE* dst = fopen(CATALOG_WALLPAPER_LUA_PATH, "wb");
-    if (!dst) {
-        showAlert(K_S_LILCATALOG_ERROR_FILE_OPEN);
-        return;
-    }
-
-    bool ok = true;
-    size_t bytesRead;
-    while ((bytesRead = fread(downloadBuffer, 1, CATALOG_DOWNLOAD_BUFFER_SIZE, src)) > 0) {
-        if (fwrite(downloadBuffer, 1, bytesRead, dst) != bytesRead) {
-            ok = false;
-            break;
-        }
-    }
-    ok = (fclose(dst) == 0) && ok;
-
+    String err;
+    bool ok = ::setWallpaper(CatalogClient::entryFilePath(currentEntry), err);
     showAlert(ok ? K_S_LILCATALOG_WALLPAPER_SET : K_S_LILCATALOG_ERROR_FILE_OPEN);
 }
 
@@ -1079,6 +771,18 @@ void LilCatalogApp::showMainMenu() {
             } else {
                 app->showAlert(K_S_LILCATALOG_NO_INSTALLED);
             }
+        },
+        this
+    );
+
+    mainMenu.addItem(
+        K_S_LILCATALOG_UPDATES,
+        nullptr,
+        lilka::colors::Yellow,
+        K_S_LILCATALOG_EMPTY,
+        [](void* ctx) {
+            LilCatalogApp* app = static_cast<LilCatalogApp*>(ctx);
+            app->showUpdates();
         },
         this
     );
@@ -1511,6 +1215,83 @@ void LilCatalogApp::loadPrevPage() {
             currentIndex = entries.size() - 1;
         }
     }
+}
+
+void LilCatalogApp::showUpdates() {
+    lilka::Alert checking(K_S_LILCATALOG_UPDATES, K_S_LILCATALOG_CHECKING_UPDATES);
+    checking.draw(canvas);
+    queueDraw();
+
+    std::vector<catalog_update> updates;
+    String detail;
+    if (CatalogClient::findUpdates(updates, detail) != CATALOG_OK) {
+        showAlert(K_S_LILCATALOG_ERROR_CONNECTION + detail);
+        return;
+    }
+
+    while (!updates.empty()) {
+        lilka::Menu menu(K_S_LILCATALOG_UPDATES);
+        menu.addActivationButton(K_BTN_BACK);
+        menu.addItem(StringFormat(K_S_LILCATALOG_UPDATE_ALL_FMT, updates.size()), nullptr, lilka::colors::Green);
+        for (const catalog_update& u : updates) {
+            // The new version goes to the right edge of the row
+            menu.addItem(u.entry.name, nullptr, lilka::colors::White, u.latest);
+        }
+        while (!menu.isFinished()) {
+            menu.update();
+            menu.draw(canvas);
+            queueDraw();
+        }
+        if (menu.getButton() == K_BTN_BACK) return;
+
+        int16_t index = menu.getCursor();
+        if (index == 0) {
+            while (!updates.empty() && installUpdate(updates.front())) {
+                updates.erase(updates.begin());
+            }
+            if (!updates.empty()) return; // installUpdate already showed what went wrong
+        } else if (installUpdate(updates[index - 1])) {
+            updates.erase(updates.begin() + (index - 1));
+        } else {
+            return;
+        }
+    }
+    showAlert(K_S_LILCATALOG_NO_UPDATES);
+}
+
+bool LilCatalogApp::installUpdate(const catalog_update& update) {
+    lilka::ProgressDialog dialog(K_S_LILCATALOG_UPDATES, update.entry.name);
+    dialog.draw(canvas);
+    queueDraw();
+
+    // Fresh manifest: the new version may come with other files
+    catalog_entry entry;
+    String detail;
+    CatalogError err = CatalogClient::install(
+        update.entry.category,
+        update.entry.id,
+        entry,
+        [this, &dialog](const String& file, size_t done, size_t total) {
+            dialog.setMessage(file);
+            if (total > 0) dialog.setProgress(done * 100 / total);
+            dialog.draw(canvas);
+            queueDraw();
+        },
+        detail
+    );
+    lilka::serial.log(
+        "LilCatalog: update %s, stack left %u bytes, internal RAM %u free",
+        err == CATALOG_OK ? "done" : "failed",
+        uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t),
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL)
+    );
+    if (err == CATALOG_OK) return true;
+    showAlert(
+        err == CATALOG_ERR_NETWORK ? K_S_LILCATALOG_ERROR_CONNECTION + detail
+        : err == CATALOG_ERR_IO    ? String(K_S_LILCATALOG_ERROR_FILE_OPEN)
+                                   : String(K_S_LILCATALOG_UNSUPPORTED_TYPE)
+    );
+    return false;
 }
 
 void LilCatalogApp::showAlert(const String& message) {

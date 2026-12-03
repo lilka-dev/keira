@@ -27,6 +27,7 @@
 // Versioning:
 #include <lilka/sdk.h>
 #include "keira_version_auto_gen.h"
+#include "keira/utils/tls_memory.h"
 
 // Libs:
 //#include <string.h>
@@ -213,6 +214,9 @@ void KeiraSystem::showStartupScreen() {
 void KeiraSystem::setup() {
     // Init Hardware
     lilka::begin();
+
+    // Before anything opens a TLS connection: keeps internal RAM for WiFi and apps
+    tlsMemoryUsePsram();
 
     // Display splash [Should be done as fast as possible]
     // Maybe pass a black screen on display init in SDK to avoid noise display

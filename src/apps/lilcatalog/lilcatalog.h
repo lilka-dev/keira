@@ -11,62 +11,12 @@
 #include "../nes/nesapp.h"
 #include "../fmanager/fmanager.h"
 
-// Base URL for catalog API
-#define CATALOG_BASE_URL "https://catalog.lilka.dev"
+#include "keira/catalog/catalog_client.h"
 
 // Icon size for mini icons (icon_min.bin is RGB565 raw format, 64x64 px)
 #define CATALOG_ICON_WIDTH  64
 #define CATALOG_ICON_HEIGHT 64
 #define CATALOG_ICON_SIZE   (CATALOG_ICON_WIDTH * CATALOG_ICON_HEIGHT * 2) // 8192 bytes
-
-// Cache folders (relative to category folder)
-#define CATALOG_ICON_CACHE_FOLDER           "/icons"
-#define CATALOG_MANIFEST_CACHE_FOLDER       "/manifests"
-#define CATALOG_SHORT_MANIFEST_CACHE_FOLDER "/short_manifests"
-
-// Home screen Lua wallpaper loaded by launcher
-#define CATALOG_WALLPAPER_LUA_PATH "/sd/wallpaper.lua"
-
-// HTTP timeout in milliseconds
-#define CATALOG_HTTP_TIMEOUT       10000
-#define CATALOG_HTTP_TIMEOUT_SHORT 5000 // For small files like short manifests
-
-// Download buffer size
-#define CATALOG_DOWNLOAD_BUFFER_SIZE 2048
-
-// Execution file types
-typedef enum { EXEC_TYPE_UNKNOWN, EXEC_TYPE_LUA, EXEC_TYPE_BINARY, EXEC_TYPE_ARCHIVE, EXEC_TYPE_IMAGE } ExecutionType;
-
-// Catalog categories
-typedef enum { CATALOG_CATEGORY_APPS, CATALOG_CATEGORY_WALLPAPERS } CatalogCategory;
-
-// Source info
-typedef struct {
-    String type; // "git"
-    String origin; // Repository URL
-} catalog_source;
-
-// File info (for entryfile and files array)
-typedef struct {
-    ExecutionType type;
-    String location;
-    String description; // Optional description for additional files
-} catalog_file;
-
-// App entry from manifest
-typedef struct {
-    String id;
-    CatalogCategory category = CATALOG_CATEGORY_APPS;
-    String name;
-    String short_description;
-    String description;
-    String author;
-    String icon;
-    String icon_min;
-    catalog_source sources;
-    catalog_file entryfile; // Main entry file
-    std::vector<catalog_file> files; // Additional files
-} catalog_entry;
 
 // UI States
 typedef enum {
@@ -107,9 +57,6 @@ private:
     // Loading animation state
     uint8_t loadingFrame = 0;
 
-    // Download buffer (reused across all download operations)
-    uint8_t downloadBuffer[CATALOG_DOWNLOAD_BUFFER_SIZE];
-
     // Menus
     lilka::Menu mainMenu;
     lilka::Menu installedMenu;
@@ -125,8 +72,6 @@ private:
     // Network methods
     String httpGet(const String& url, int timeout = CATALOG_HTTP_TIMEOUT);
     bool httpGetBinary(const String& url, uint8_t* buffer, size_t bufferSize, size_t* bytesRead);
-    bool downloadFile(const String& url, const String& targetPath);
-    bool downloadFileWithProgress(const String& url, const String& targetPath, const String& displayName);
 
     // Catalog methods
     bool fetchIndex(int page);
@@ -158,10 +103,7 @@ private:
 
     // Parsing
     bool parseIndex(const String& json);
-    bool parseManifest(const String& json, catalog_entry& entry);
     bool parseShortManifest(const String& json, catalog_entry& entry);
-    ExecutionType parseExecutionType(const String& typeStr);
-    ExecutionType detectTypeByExtension(const String& location);
     FileType executionTypeToFileType(ExecutionType type);
 
     // Entry management
@@ -175,6 +117,9 @@ private:
 
     // UI methods
     void showMainMenu();
+    // Checks the catalog for newer versions of installed items and installs the chosen ones
+    void showUpdates();
+    bool installUpdate(const catalog_update& update);
     void drawAppView();
     void drawLoadingAnimation();
     void handleInput();

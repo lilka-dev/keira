@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Lilka</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><b id="dev-name">Lilka</b><span id="dev-ver" class="muted"></span></div>
+  <nav id="tabs" hidden>
+    <button data-tab="files" data-t="files">Files</button>
+    <button data-tab="apps" data-t="apps">Apps</button>
+    <button data-tab="device" data-t="device">Device</button>
+  </nav>
+  <a id="catalog-link" class="btn ghost" target="_blank" rel="noopener noreferrer" data-t="catalog">Catalog ↗</a>
+</header>
+
+<main>
+  <section id="pair" class="card narrow" hidden>
+    <h1 data-t="pairTitle">Pair this browser</h1>
+    <p class="muted" data-t="pairIntro">Lilka only lets in browsers you approve on the device itself.</p>
+    <div id="pair-start">
+      <label class="field"><span data-t="pairName">Name for this browser</span><input id="pair-name" maxlength="32"></label>
+      <button id="pair-btn" class="btn primary" data-t="pairBtn">Pair</button>
+    </div>
+    <div id="pair-wait" hidden>
+      <p data-t="pairStep1">On Lilka open <b>Settings → Services → Web → Web access</b>, then press:</p>
+      <div id="pair-combo"></div>
+      <p class="muted"><span data-t="pairExpires">Expires in</span> <span id="pair-left"></span> s</p>
+    </div>
+    <p id="pair-error" class="error" hidden></p>
+  </section>
+
+  <section id="files" hidden>
+    <div class="toolbar">
+      <button id="fs-up" class="btn" data-t="up">↑ Up</button>
+      <div id="crumbs" class="crumbs"></div>
+      <span class="grow"></span>
+      <button id="fs-mkdir" class="btn" data-t="newFolder">New folder</button>
+      <label class="btn primary"><span data-t="upload">Upload</span><input id="fs-upload" type="file" multiple hidden></label>
+    </div>
+    <div id="fs-progress" class="progress" hidden><div></div></div>
+    <ul id="fs-list" class="list"></ul>
+  </section>
+
+  <section id="editor" hidden>
+    <div class="toolbar">
+      <button id="ed-back" class="btn" data-t="back">← Back</button>
+      <code id="ed-path" class="grow"></code>
+      <span id="ed-state" class="muted"></span>
+      <button id="ed-save" class="btn primary" data-t="save">Save</button>
+    </div>
+    <textarea id="ed-text" class="editor" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+  </section>
+
+  <section id="apps" hidden>
+    <div class="toolbar">
+      <h2 data-t="installed">Installed</h2>
+      <button id="update-all" class="btn primary" hidden></button>
+      <span class="grow"></span>
+      <input id="install-id" placeholder="catalog id" size="16">
+      <select id="install-kind"><option value="apps" data-t="kindApps">app</option><option value="wallpapers" data-t="kindWallpapers">wallpaper</option></select>
+      <button id="install-btn" class="btn primary" data-t="install">Install</button>
+    </div>
+    <p class="muted"><span data-t="wallpaper">Wallpaper</span>: <code id="wallpaper-current">—</code> <button id="wallpaper-clear" class="btn small" data-t="reset">Reset</button></p>
+    <ul id="app-list" class="list"></ul>
+  </section>
+
+  <section id="device" hidden>
+    <div class="grid">
+      <div class="card">
+        <h2 data-t="device">Device</h2>
+        <dl id="sys"></dl>
+        <button id="reboot" class="btn" data-t="reboot">Reboot</button>
+      </div>
+      <div class="card">
+        <h2 data-t="firmware">Firmware update</h2>
+        <p class="muted" data-t="firmwareHint">Pick firmware.bin. Lilka restarts when it's written.</p>
+        <label class="btn"><span data-t="chooseFile">Choose file</span><input id="fw-file" type="file" accept=".bin" hidden></label>
+        <div id="fw-progress" class="progress" hidden><div></div></div>
+      </div>
+      <div class="card">
+        <h2 data-t="browsers">Paired browsers</h2>
+        <ul id="clients" class="list compact"></ul>
+        <button id="unpair" class="btn danger" data-t="unpair">Unpair this browser</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/common.js"></script>
+<script src="/panel.js"></script>
+</body>
+</html>
