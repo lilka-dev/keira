@@ -19,6 +19,11 @@ ASSETS = [
     ("/bridge", "bridge.html", "text/html; charset=utf-8"),
     ("/bridge.js", "bridge.js", "text/javascript; charset=utf-8"),
     ("/common.js", "common.js", "text/javascript; charset=utf-8"),
+    # Lilka mark and Keira's bitmap fonts for the Keira look (about 26 KB together)
+    ("/lilka-mark.png", "lilka-mark.png", "image/png"),
+    ("/fonts/Keira-6x13.woff2", "fonts/Keira-6x13.woff2", "font/woff2"),
+    ("/fonts/Keira-9x15.woff2", "fonts/Keira-9x15.woff2", "font/woff2"),
+    ("/fonts/Keira-10x20.woff2", "fonts/Keira-10x20.woff2", "font/woff2"),
 ]
 
 
