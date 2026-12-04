@@ -24,3 +24,6 @@
 Повний приклад: `LUA/modules/lora.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/lora.lua>`_.
 
 .. lua:autoclass:: lora
+.. lua:autoclass:: LoraRadio
+.. lua:autoclass:: LoraOptions
+.. lua:autoclass:: LoraPacket

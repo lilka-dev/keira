@@ -21,3 +21,9 @@
 Повний приклад: `LUA/modules/can.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/can.lua>`_.
 
 .. lua:autoclass:: can
+.. lua:autoclass:: CanBus
+.. lua:autoclass:: CanOptions
+.. lua:autoclass:: CanFilter
+.. lua:autoclass:: CanSendOptions
+.. lua:autoclass:: CanFrame
+.. lua:autoclass:: CanStatus

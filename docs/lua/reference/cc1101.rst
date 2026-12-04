@@ -19,3 +19,6 @@
 Повний приклад: `LUA/modules/cc1101.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/cc1101.lua>`_.
 
 .. lua:autoclass:: cc1101
+.. lua:autoclass:: Cc1101Radio
+.. lua:autoclass:: Cc1101Options
+.. lua:autoclass:: Cc1101Packet

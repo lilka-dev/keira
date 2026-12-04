@@ -21,3 +21,7 @@
 Повний приклад: `LUA/modules/gps.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/gps.lua>`_.
 
 .. lua:autoclass:: gps
+.. lua:autoclass:: GpsReceiver
+.. lua:autoclass:: GpsOptions
+.. lua:autoclass:: GpsFix
+.. lua:autoclass:: GpsSatellite

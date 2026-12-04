@@ -17,3 +17,5 @@
 Повний приклад: `LUA/modules/nrf24.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/nrf24.lua>`_.
 
 .. lua:autoclass:: nrf24
+.. lua:autoclass:: Nrf24Radio
+.. lua:autoclass:: Nrf24Options

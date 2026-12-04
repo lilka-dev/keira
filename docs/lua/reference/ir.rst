@@ -21,3 +21,6 @@
 Повний приклад: `LUA/modules/ir.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/ir.lua>`_.
 
 .. lua:autoclass:: ir
+.. lua:autoclass:: IrTransceiver
+.. lua:autoclass:: IrOptions
+.. lua:autoclass:: IrCode

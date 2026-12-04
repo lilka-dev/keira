@@ -20,3 +20,6 @@
 Повний приклад: `LUA/modules/mag.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/mag.lua>`_.
 
 .. lua:autoclass:: mag
+.. lua:autoclass:: MagSensor
+.. lua:autoclass:: MagOptions
+.. lua:autoclass:: MagReading

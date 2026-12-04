@@ -21,3 +21,6 @@
 Повний приклад: `LUA/modules/imu.lua <https://github.com/lilka-dev/examples/blob/main/LUA/modules/imu.lua>`_.
 
 .. lua:autoclass:: imu
+.. lua:autoclass:: ImuSensor
+.. lua:autoclass:: ImuOptions
+.. lua:autoclass:: ImuReading
