@@ -182,6 +182,7 @@ void AbstractLuaRunnerApp::luaSetup(const char* dir) {
     lualilka_UI_register_keyboard(L);
     lualilka_UI_register_alert(L);
     lualilka_UI_register_progress(L);
+    lualilka_UI_register_menu(L);
     lualilka_crypto_register(L);
     lualilka_audio_register(L);
     lualilka_socket_register(L);

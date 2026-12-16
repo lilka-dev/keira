@@ -59,6 +59,39 @@
         progress_test:setProgress(i)
         progress_test:draw()
     end
+
+Меню з пунктами (``menuUI``) саме малює список, переміщує курсор, гортає сторінки та показує текст праворуч від пункту (статус):
+
+.. code-block:: lua
+    :linenos:
+
+    -- Створення меню
+    local menu = menuUI("Налаштування")
+    menu:addItem("Звук", nil, "ON")
+    menu:addItem("Яскравість", nil, "75%")
+    menu:addItem("Вийти", display.color565(255, 64, 64))
+    menu:addActivationButton("b") -- [B] - назад
+
+    local sound = true
+    local brightness = 75
+    while true do
+        menu:update()
+        menu:draw()
+        if menu:isFinished() then
+            local index = menu:getCursor()
+            if menu:getButton() == "b" or index == 3 then
+                break
+            elseif index == 1 then
+                sound = not sound
+                menu:setItem(1, nil, nil, sound and "ON" or "OFF")
+            elseif index == 2 then
+                brightness = brightness % 100 + 25
+                menu:setItem(2, nil, nil, brightness .. "%")
+            end
+        end
+    end
+
 .. lua:autoclass:: keyboardUI
 .. lua:autoclass:: alertUI
 .. lua:autoclass:: progressUI
+.. lua:autoclass:: menuUI
