@@ -237,7 +237,7 @@ int lualilka_fs_mk_path(lua_State* L) {
     buf[len] = '\0';
 
     // Skip root "/<mount>"
-    char* p = strchr(buf + 1, '/');
+    const char* p = strchr(buf + 1, '/');
     if (!p) return 0;
 
     for (;;) {
