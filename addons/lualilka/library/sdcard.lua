@@ -30,48 +30,15 @@ function sdcard.remove(path) end
 --- sdcard.rename("/folder/file.txt", "/folder/file2.txt")
 function sdcard.rename(old_path, new_path) end
 
----@class File
-File = {}
-
 ---Відкрити файл за вказаним шляхом.
 ---
 ---@param path string шлях до файлу (відносно кореня SD-картки)
 ---@param mode string режим відкриття файлу (за замовчуванням r) (див. функцію ``fopen`` у документації ANSI C)
----@return File
+---@return File об'єкт файлу; його методи описані в модулі ``fs`` (клас ``File``)
 ---
 ---@usage
 --- local file = sdcard.open("/file.txt", "a+") -- Відкриває файл для додавання тексту
 --- file:write("Hello, world!\n") -- Дописує текст в кінець файлу
 function sdcard.open(path, mode) end
-
----Повернути розмір файлу.
----
----@return integer
-function File:size() end
-
----Повернути наявність файлу.
----
----@return boolean
-function File:exists() end
-
----Перемістити вказівник файлу на певну позицію.
----
----@param pos integer позиція в файлі
-function File:seek(pos) end
-
----Прочитати з файлу.
----
----@param count integer максимальна кількість байт, які потрібно прочитати
----@return string
-function File:read(count) end
-
----Записати у файл.
----
----@param content string дані, які потрібно записати
----@usage
---- local file = sdcard.open("/file.txt", "w") -- Відкриває файл для запису
---- file:write("Hello, world!\n") -- Записує текст у файл
---- file:write("Привіт, світ!\n") -- Дописує текст у файл
-function File:write(content) end
 
 return sdcard
