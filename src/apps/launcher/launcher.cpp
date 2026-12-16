@@ -46,6 +46,7 @@
 #include "apps/fmanager/fmanager.h"
 #include "apps/pastebin/pastebinApp.h"
 #include "apps/usbdrive/usbdrive.h"
+#include "apps/batterysettings/batterysettings.h"
 #include "apps/soundsettings/sound.h"
 #include "apps/partmanager/partmanager.h"
 #include "apps/keiraupdate/keiraupdate.h"
@@ -224,6 +225,7 @@ void LauncherApp::run() {
                         &display_img
                     ),
                     ITEM::MENU(K_S_LAUNCHER_SOUND, [this]() { this->runApp<SoundConfigApp>(); }, &music_img),
+                    ITEM::MENU(K_S_LAUNCHER_BATTERY, [this]() { this->runApp<BatterySettingsApp>(); }),
                     ITEM::SUBMENU(
                         K_S_LAUNCHER_SERVICES,
                         {

@@ -4,6 +4,17 @@
 
 #define STATUSBAR_KEIRA_NAMESPACE "kstatusbar"
 
+// clang-format off
+#define STATUSBAR_BATTERY_COLOR(status, level) \
+    ((status) == lilka::BATTERY_STATUS_CHARGING \
+        ? lilka::colors::Cyan \
+        : ((status) == lilka::BATTERY_STATUS_FULL || (level) > 50) \
+            ? lilka::colors::Green \
+            : (level) > 20 \
+                ? lilka::colors::Yellow \
+                : lilka::colors::Red)
+// clang-format on
+
 struct StatusBarWidget {
     std::function<int(lilka::Canvas*)> drawFn;
     uint8_t alignment;
