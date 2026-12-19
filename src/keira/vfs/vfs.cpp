@@ -37,9 +37,13 @@ void KeiraVFS::mount() {
     memcpy(vfs_table, vtable, sizeof(esp_vfs_t) - sizeof(v.flags));
 
     // mount
-    if (!this->mounted && (esp_vfs_register(mountPoint, &v, this) == ESP_OK)) {
-        this->mounted = true;
+    if (this->mounted) return;
+    esp_err_t err = esp_vfs_register(mountPoint, &v, this);
+    if (err != ESP_OK) {
+        lilka::serial.err("Failed to mount VFS \"%s\": %s", mountPoint, esp_err_to_name(err));
+        return;
     }
+    this->mounted = true;
 }
 
 void KeiraVFS::umount() {
