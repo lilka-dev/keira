@@ -3,6 +3,7 @@
 // Boot:
 #include <lilka/multiboot.h>
 #include <esp_ota_ops.h>
+#include <esp_vfs.h>
 
 // Services:
 #ifdef KEIRA_WATCHDOG
@@ -178,6 +179,13 @@ void KeiraSystem::verifyOTA() {
 }
 
 void KeiraSystem::registerFileSystems() {
+    // ESP-IDF has only 8 VFS slots, and lwIP aborts on WiFi start if none is left for sockets.
+    // SDK has already redirected stdio to its own VFS, so IDF console slots can be reused
+    for (const char* path : {"/dev/console", "/dev/secondary"}) {
+        esp_err_t err = esp_vfs_unregister(path);
+        if (err != ESP_OK) lilka::serial.err("Failed to unregister VFS %s: %s", path, esp_err_to_name(err));
+    }
+
     // TODO:To be registered as a system unit
     this->vfs.push_back(new SPIRamVFS(LILKA_TMP_ROOT));
 
