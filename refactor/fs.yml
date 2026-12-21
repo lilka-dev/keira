@@ -1,0 +1,889 @@
+# ast-grep rules: Arduino SD / SPIFFS  ->  POSIX
+#
+#   make refactor          show what the rules would change (dry run, nothing is modified)
+#   make refactor_apply    apply them
+#
+# Paths. Arduino's SD/SPIFFS took paths local to the mount point ("/dir/file"), POSIX wants canonical
+# ones ("/sd/dir/file"). So `SD.xxx(p)` becomes `xxx((lilka::fileutils.getSDRoot() + p).c_str())`,
+# the same idiom src/apps/lua/lualilka_sdcard.cpp already uses. SPIFFS gets getSPIFFSRoot().
+#
+# What is simple is replaced in place with the POSIX call. What is not (different return value, several
+# calls, no POSIX call at all) goes to the helpers in src/keira/utils/fs.h.
+#
+# Handles. ast-grep sees syntax, not types, so a rule about `f.close()` must know that `f` is an Arduino
+# File. The rules work in two stages:
+#   1. Declarations and calls that create handles are rewritten:
+#        File f = SD.open(p, FILE_READ)          -> FILE* f = fopen(...)
+#        File d = SD.open(p), d.openNextFile()   -> DIR* d = opendir(...)
+#        while (File e = d.openNextFile())       -> while (const struct dirent* e = readdir(d))
+#   2. Calls on handles (f.close(), f.read(...), e.name(), ...) are rewritten only inside a block that
+#      declares the same name as FILE* / DIR* / const struct dirent*. Nothing can be called on those types,
+#      so stage 2 can only ever touch code that stage 1 converted, never valid code.
+# Rules are matched on the original tree and overlapping fixes are applied one per run, so the Makefile
+# repeats the run until nothing changes.
+#
+# What is deliberately left alone: SD.readRAW/writeRAW/cardSize/sectorSize/numSectors/cardType/begin/end.
+# They are block device and mount API (USB mass storage), there is no POSIX analog. Same for
+# lilka::fileutils.getLocalPathInfo(), it only converts path strings.
+#
+# Known differences (checked against arduino-esp32 2.0.17 / IDF 4.4.7 and by running both versions on a
+# host filesystem, see the rules below for where each one comes from):
+#   - opendir() fails on a regular file. SD.open(file) gave a File that was just empty to list, so the
+#     telnet `ls <file>` now says "can't open directory" instead of "0 files".
+#   - fopen(dir, "r") fails on FatFs, SD.open(dir, FILE_READ) gave an empty File. LilTracker's loadTrack()
+#     of a directory now alerts instead of reading nothing.
+#   - A directory listing no longer opens every file in it, openNextFile() did.
+#   - SD.exists() of a path that exists but can't be opened (out of file slots) was false, FsExists() is true.
+#   - A String holds 64KB at most, FsReadString() stops where File::readString() did.
+#
+# Rules at the end have no fix, they report whatever is still on the old API after the fixes, and make
+# `make refactor` / `make refactor_apply` fail so it can't go unnoticed.
+
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# Path based calls: SD.xxx(path) / SPIFFS.xxx(path)
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+id: fs-exists
+language: cpp
+severity: warning
+message: "SD/SPIFFS exists() -> FsExists() on a canonical path"
+rule:
+  pattern: $FS.exists($P)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: FsExists((lilka::fileutils.$ROOT() + $P).c_str())
+---
+id: fs-mkdir
+language: cpp
+severity: warning
+message: "SD/SPIFFS mkdir() -> FsMakeDir(), it succeeds on existing directories, mkdir() doesn't"
+rule:
+  pattern: $FS.mkdir($P)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: FsMakeDir((lilka::fileutils.$ROOT() + $P).c_str())
+---
+# rmdir and remove. Arduino only removed what the name says: remove() fails on a directory, rmdir() on a
+# file. POSIX on FatFs (IDF 4.4) does both with f_unlink(): remove() takes empty directories and rmdir()
+# takes plain files. So these two go to helpers that keep the check.
+id: fs-rmdir
+language: cpp
+severity: warning
+message: "SD/SPIFFS rmdir() -> FsRemoveDir(), plain rmdir() deletes files on FatFs"
+rule:
+  pattern: $FS.rmdir($P)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: FsRemoveDir((lilka::fileutils.$ROOT() + $P).c_str())
+---
+id: fs-remove
+language: cpp
+severity: warning
+message: "SD/SPIFFS remove() -> FsRemoveFile(), plain remove() deletes empty directories on FatFs"
+rule:
+  pattern: $FS.remove($P)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: FsRemoveFile((lilka::fileutils.$ROOT() + $P).c_str())
+---
+# rename() is the same call in both: it fails if the source is missing or the destination exists.
+# Bool in Arduino, int (0 is ok) in POSIX: as a statement the result is thrown away, elsewhere it is compared.
+id: fs-rename-statement
+language: cpp
+severity: warning
+message: "SD/SPIFFS rename() -> rename()"
+rule:
+  pattern: $FS.rename($FROM, $TO);
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  FROM: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+  TO: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: rename((lilka::fileutils.$ROOT() + $FROM).c_str(), (lilka::fileutils.$ROOT() + $TO).c_str());
+---
+id: fs-rename-expression
+language: cpp
+severity: warning
+message: "SD/SPIFFS rename() -> rename() == 0"
+rule:
+  pattern: $FS.rename($FROM, $TO)
+  not: {inside: {any: [{kind: expression_statement}, {kind: unary_expression}]}}
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  FROM: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+  TO: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: (rename((lilka::fileutils.$ROOT() + $FROM).c_str(), (lilka::fileutils.$ROOT() + $TO).c_str()) == 0)
+---
+id: fs-rename-negated
+language: cpp
+severity: warning
+message: "!SD/SPIFFS rename() -> rename() != 0"
+rule:
+  pattern: '!$FS.rename($FROM, $TO)'
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  FROM: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+  TO: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: rename((lilka::fileutils.$ROOT() + $FROM).c_str(), (lilka::fileutils.$ROOT() + $TO).c_str()) != 0
+---
+# No POSIX call for these on IDF 4.4 (no statvfs), see FsTotalBytes() in fs.h
+id: fs-total-bytes
+language: cpp
+severity: warning
+message: "SD/SPIFFS totalBytes() -> FsTotalBytes()"
+rule:
+  pattern: $FS.totalBytes()
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+transform:
+  MOUNT_SD: {replace: {source: $FS, replace: '^SD$', by: LILKA_SD_ROOT}}
+  MOUNT: {replace: {source: $MOUNT_SD, replace: '^SPIFFS$', by: LILKA_SPIFFS_ROOT}}
+fix: FsTotalBytes($MOUNT)
+---
+id: fs-used-bytes
+language: cpp
+severity: warning
+message: "SD/SPIFFS usedBytes() -> FsUsedBytes()"
+rule:
+  pattern: $FS.usedBytes()
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+transform:
+  MOUNT_SD: {replace: {source: $FS, replace: '^SD$', by: LILKA_SD_ROOT}}
+  MOUNT: {replace: {source: $MOUNT_SD, replace: '^SPIFFS$', by: LILKA_SPIFFS_ROOT}}
+fix: FsUsedBytes($MOUNT)
+---
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# SDK wrappers that take the Arduino driver: lilka::fileutils.xxx(&SD, path, ...)
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+id: fileutils-makepath
+language: cpp
+severity: warning
+message: "fileutils.makePath(&SD, p) -> FsMakePath()"
+rule:
+  pattern: lilka::fileutils.makePath(&$FS, $P)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: FsMakePath((lilka::fileutils.$ROOT() + $P).c_str())
+---
+id: fileutils-getentrycount
+language: cpp
+severity: warning
+message: "fileutils.getEntryCount(&SD, p) -> FsEntryCount()"
+rule:
+  pattern: lilka::fileutils.getEntryCount(&$FS, $P)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: FsEntryCount((lilka::fileutils.$ROOT() + $P).c_str())
+---
+id: fileutils-listdir
+language: cpp
+severity: warning
+message: "fileutils.listDir(&SD, p, entries) -> FsListDir()"
+rule:
+  pattern: lilka::fileutils.listDir(&$FS, $P, $ENTRIES)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: FsListDir((lilka::fileutils.$ROOT() + $P).c_str(), $ENTRIES)
+---
+# getCannonicalPath(&SD, p) is "root + p" for a local path
+id: fileutils-getcannonicalpath-initializer
+language: cpp
+severity: warning
+message: "fileutils.getCannonicalPath(&SD, p) -> root + p"
+rule:
+  pattern: lilka::fileutils.getCannonicalPath(&$FS, $P)
+  inside: {kind: init_declarator}
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: lilka::fileutils.$ROOT() + $P
+---
+# Anywhere else it can be a receiver (`.c_str()`), so keep the parentheses
+id: fileutils-getcannonicalpath-expression
+language: cpp
+severity: warning
+message: "fileutils.getCannonicalPath(&SD, p) -> (root + p)"
+rule:
+  pattern: lilka::fileutils.getCannonicalPath(&$FS, $P)
+  not: {inside: {kind: init_declarator}}
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: (lilka::fileutils.$ROOT() + $P)
+---
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# Stage 1: calls and declarations that create a handle
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+
+# File f = SD.open(p, FILE_READ|FILE_WRITE|FILE_APPEND);
+id: open-file-declaration
+language: cpp
+severity: warning
+message: "File f = SD.open(p, mode) -> FILE* f = fopen(...)"
+rule:
+  any:
+    - pattern: File $F = $FS.open($P, $MODE);
+    - pattern: fs::File $F = $FS.open($P, $MODE);
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  MODE: {regex: '^(FILE_READ|FILE_WRITE|FILE_APPEND|"[rwa][b+]{0,2}")$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+  MODE_R: {replace: {source: $MODE, replace: '^FILE_READ$', by: '"r"'}}
+  MODE_W: {replace: {source: $MODE_R, replace: '^FILE_WRITE$', by: '"w"'}}
+  M: {replace: {source: $MODE_W, replace: '^FILE_APPEND$', by: '"a"'}}
+fix: FILE* $F = fopen((lilka::fileutils.$ROOT() + $P).c_str(), $M);
+---
+# File f = SD.open(p, mode, true);   (true: create missing parent directories)
+id: open-file-create-declaration
+language: cpp
+severity: warning
+message: "File f = SD.open(p, mode, true) -> FILE* f = FsOpenCreate(...)"
+rule:
+  any:
+    - pattern: File $F = $FS.open($P, $MODE, true);
+    - pattern: fs::File $F = $FS.open($P, $MODE, true);
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  MODE: {regex: '^(FILE_READ|FILE_WRITE|FILE_APPEND|"[rwa][b+]{0,2}")$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+  MODE_R: {replace: {source: $MODE, replace: '^FILE_READ$', by: '"r"'}}
+  MODE_W: {replace: {source: $MODE_R, replace: '^FILE_WRITE$', by: '"w"'}}
+  M: {replace: {source: $MODE_W, replace: '^FILE_APPEND$', by: '"a"'}}
+fix: FILE* $F = FsOpenCreate((lilka::fileutils.$ROOT() + $P).c_str(), $M);
+---
+# f = SD.open(p, mode);   (the handle is declared somewhere else, e.g. a class member)
+# Not a declaration initializer, those are converted together with their type by the rules above.
+id: open-file-expression
+language: cpp
+severity: warning
+message: "SD.open(p, mode) -> fopen(...)"
+rule:
+  pattern: $FS.open($P, $MODE)
+  not: {inside: {kind: init_declarator}}
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  MODE: {regex: '^(FILE_READ|FILE_WRITE|FILE_APPEND|"[rwa][b+]{0,2}")$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+  MODE_R: {replace: {source: $MODE, replace: '^FILE_READ$', by: '"r"'}}
+  MODE_W: {replace: {source: $MODE_R, replace: '^FILE_WRITE$', by: '"w"'}}
+  M: {replace: {source: $MODE_W, replace: '^FILE_APPEND$', by: '"a"'}}
+fix: fopen((lilka::fileutils.$ROOT() + $P).c_str(), $M)
+---
+id: open-file-create-expression
+language: cpp
+severity: warning
+message: "SD.open(p, mode, true) -> FsOpenCreate(...)"
+rule:
+  pattern: $FS.open($P, $MODE, true)
+  not: {inside: {kind: init_declarator}}
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  MODE: {regex: '^(FILE_READ|FILE_WRITE|FILE_APPEND|"[rwa][b+]{0,2}")$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+  MODE_R: {replace: {source: $MODE, replace: '^FILE_READ$', by: '"r"'}}
+  MODE_W: {replace: {source: $MODE_R, replace: '^FILE_WRITE$', by: '"w"'}}
+  M: {replace: {source: $MODE_W, replace: '^FILE_APPEND$', by: '"a"'}}
+fix: FsOpenCreate((lilka::fileutils.$ROOT() + $P).c_str(), $M)
+---
+# File d = SD.open(p);  ...  d.openNextFile()      a directory that is listed
+id: open-dir-declaration
+language: cpp
+severity: warning
+message: "File d = SD.open(dir), d.openNextFile() -> DIR* d = opendir(...)"
+rule:
+  all:
+    - any:
+        - pattern: File $D = $FS.open($P);
+        - pattern: fs::File $D = $FS.open($P);
+    - inside:
+        kind: compound_statement
+        has: {stopBy: end, pattern: $D.openNextFile($$$)}
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: DIR* $D = opendir((lilka::fileutils.$ROOT() + $P).c_str());
+---
+# File d = SD.open(p);  if (!d) {...}   and nothing else is ever done with d: it only checks that the
+# directory can be opened. The Arduino File closed itself when it went out of scope, so keep that.
+id: open-dir-probe-declaration
+language: cpp
+severity: warning
+message: "File d = SD.open(dir) that is only null checked -> RAII DIR*"
+rule:
+  all:
+    - any:
+        - pattern: File $D = $FS.open($P);
+        - pattern: fs::File $D = $FS.open($P);
+    - inside:
+        kind: compound_statement
+        not: {has: {stopBy: end, pattern: $D.$METHOD($$$)}}
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  P: {not: {any: [{kind: conditional_expression}, {kind: assignment_expression}, {kind: comma_expression}]}}
+transform:
+  ROOT_SD: {replace: {source: $FS, replace: '^SD$', by: getSDRoot}}
+  ROOT: {replace: {source: $ROOT_SD, replace: '^SPIFFS$', by: getSPIFFSRoot}}
+fix: std::unique_ptr<DIR, int (*)(DIR*)> $D(opendir((lilka::fileutils.$ROOT() + $P).c_str()), closedir);
+---
+# Directory iteration
+#   while (File e = d.openNextFile()) {...}   ->   while (const struct dirent* e = readdir(d)) {...}
+id: dir-loop
+language: cpp
+severity: warning
+message: "while (File e = d.openNextFile()) -> while (const struct dirent* e = readdir(d))"
+rule:
+  any:
+    - pattern: while (File $E = $D.openNextFile()) $BODY
+    - pattern: while (fs::File $E = $D.openNextFile()) $BODY
+fix: while (const struct dirent* $E = readdir($D)) $BODY
+---
+id: dir-entry-declaration
+language: cpp
+severity: warning
+message: "File e = d.openNextFile() -> const struct dirent* e = readdir(d)"
+rule:
+  any:
+    - pattern: File $E = $D.openNextFile();
+    - pattern: fs::File $E = $D.openNextFile();
+fix: const struct dirent* $E = readdir($D);
+---
+id: dir-entry-assignment
+language: cpp
+severity: warning
+message: "e = d.openNextFile() -> e = readdir(d)"
+rule:
+  pattern: $E = $D.openNextFile()
+fix: $E = readdir($D)
+---
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# Include: every file that used the old API gets the POSIX header (it brings <dirent.h>,
+# <sys/stat.h>, <unistd.h> and the helpers). Added after the last #include.
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+id: include-fs-header
+language: cpp
+severity: warning
+message: "add #include \"keira/utils/fs.h\""
+utils:
+  # SD.xxx / SPIFFS.xxx of the filesystem API, or &SD / &SPIFFS handed to the SDK
+  old-fs-api:
+    any:
+      - all:
+          - kind: identifier
+          - regex: '^(SD|SPIFFS)$'
+          - inside:
+              kind: field_expression
+              has:
+                field: field
+                regex: '^(open|exists|mkdir|rmdir|remove|rename|totalBytes|usedBytes)$'
+      - all:
+          - kind: identifier
+          - regex: '^(SD|SPIFFS)$'
+          - inside: {kind: pointer_expression}
+rule:
+  all:
+    - kind: preproc_include
+    - pattern: $INCLUDE
+    - not: {precedes: {kind: preproc_include, stopBy: end}}
+    - inside:
+        kind: translation_unit
+        all:
+          - has: {stopBy: end, matches: old-fs-api}
+          - not: {has: {kind: preproc_include, regex: 'keira/utils/fs\.h'}}
+# $INCLUDE ends with its own newline
+fix: "$INCLUDE#include \"keira/utils/fs.h\"\n"
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# Stage 2: calls on handles. Each one only fires in a block that declares the variable as FILE*.
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+---
+id: file-close
+language: cpp
+severity: warning
+message: "File::close() -> fclose()"
+rule:
+  pattern: $F.close()
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: fclose($F)
+---
+id: file-read
+language: cpp
+severity: warning
+message: "File::read(buf, n) -> fread()"
+rule:
+  pattern: $F.read($BUF, $N)
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: fread($BUF, 1, $N, $F)
+---
+id: file-write
+language: cpp
+severity: warning
+message: "File::write(buf, n) -> fwrite()"
+rule:
+  pattern: $F.write($BUF, $N)
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: fwrite($BUF, 1, $N, $F)
+---
+id: file-print
+language: cpp
+severity: warning
+message: "File::print(string) -> fwrite() of the whole String"
+rule:
+  pattern: $F.print($S)
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+constraints:
+  S: {any: [{kind: identifier}, {kind: field_expression}]}
+fix: fwrite($S.c_str(), 1, $S.length(), $F)
+---
+id: file-readstring
+language: cpp
+severity: warning
+message: "File::readString() -> FsReadString()"
+rule:
+  pattern: $F.readString()
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: FsReadString($F)
+---
+id: file-size
+language: cpp
+severity: warning
+message: "File::size() -> FsFileSize()"
+rule:
+  pattern: $F.size()
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: FsFileSize($F)
+---
+id: file-position
+language: cpp
+severity: warning
+message: "File::position() -> ftell()"
+rule:
+  pattern: $F.position()
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: ftell($F)
+---
+id: file-seek-statement
+language: cpp
+severity: warning
+message: "File::seek(n) -> fseek()"
+rule:
+  pattern: $F.seek($N);
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: fseek($F, $N, SEEK_SET);
+---
+id: file-seek-expression
+language: cpp
+severity: warning
+message: "File::seek(n) -> fseek() == 0, true is ok in Arduino, 0 in POSIX"
+rule:
+  pattern: $F.seek($N)
+  not: {inside: {kind: expression_statement}}
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'FILE* $F = $_;'}
+fix: (fseek($F, $N, SEEK_SET) == 0)
+---
+# ───────────────────────────────────────────────────────────────────────────────────────────────
+# Directory handles: DIR* d = opendir(...)
+# ───────────────────────────────────────────────────────────────────────────────────────────────
+id: dir-close
+language: cpp
+severity: warning
+message: "File::close() of a directory -> closedir()"
+rule:
+  pattern: $D.close()
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'DIR* $D = $_;'}
+fix: closedir($D)
+---
+# opendir() already fails for anything that is not a directory, so `d && d.isDirectory()` is `d`
+id: dir-isdirectory
+language: cpp
+severity: warning
+message: "d && d.isDirectory() -> d, opendir() only opens directories"
+rule:
+  pattern: $D && $D.isDirectory()
+  inside:
+    stopBy: end
+    kind: compound_statement
+    has: {pattern: 'DIR* $D = $_;'}
+fix: $D
+---
+# ───────────────────────────────────────────────────────────────────────────────────────────────
+# Directory entries: const struct dirent* e = readdir(d)
+# ───────────────────────────────────────────────────────────────────────────────────────────────
+id: entry-name
+language: cpp
+severity: warning
+message: "File::name() of an entry -> d_name"
+rule:
+  pattern: $E.name()
+  inside:
+    stopBy: end
+    any:
+      - kind: compound_statement
+        has: {pattern: 'const struct dirent* $E = readdir($D);'}
+      - pattern: 'while (const struct dirent* $E = readdir($D)) $BODY'
+fix: $E->d_name
+---
+# In an if / while condition there is nothing around it, no parentheses needed
+id: entry-isdirectory-negated-condition
+language: cpp
+severity: warning
+message: "!File::isDirectory() of an entry -> d_type != DT_DIR"
+rule:
+  pattern: '!$E.isDirectory()'
+  inside:
+    kind: condition_clause
+    inside:
+      stopBy: end
+      any:
+        - kind: compound_statement
+          has: {pattern: 'const struct dirent* $E = readdir($D);'}
+        - pattern: 'while (const struct dirent* $E = readdir($D)) $BODY'
+fix: $E->d_type != DT_DIR
+---
+id: entry-isdirectory-negated
+language: cpp
+severity: warning
+message: "!File::isDirectory() of an entry -> (d_type != DT_DIR)"
+rule:
+  pattern: '!$E.isDirectory()'
+  not: {inside: {kind: condition_clause}}
+  inside:
+    stopBy: end
+    any:
+      - kind: compound_statement
+        has: {pattern: 'const struct dirent* $E = readdir($D);'}
+      - pattern: 'while (const struct dirent* $E = readdir($D)) $BODY'
+fix: ($E->d_type != DT_DIR)
+---
+id: entry-isdirectory-condition
+language: cpp
+severity: warning
+message: "File::isDirectory() of an entry -> d_type == DT_DIR"
+rule:
+  pattern: $E.isDirectory()
+  not: {inside: {kind: unary_expression}}
+  all:
+    - inside: {kind: condition_clause}
+    - inside:
+        stopBy: end
+        any:
+          - kind: compound_statement
+            has: {pattern: 'const struct dirent* $E = readdir($D);'}
+          - pattern: 'while (const struct dirent* $E = readdir($D)) $BODY'
+fix: $E->d_type == DT_DIR
+---
+id: entry-isdirectory
+language: cpp
+severity: warning
+message: "File::isDirectory() of an entry -> (d_type == DT_DIR)"
+rule:
+  pattern: $E.isDirectory()
+  not: {inside: {any: [{kind: unary_expression}, {kind: condition_clause}]}}
+  inside:
+    stopBy: end
+    any:
+      - kind: compound_statement
+        has: {pattern: 'const struct dirent* $E = readdir($D);'}
+      - pattern: 'while (const struct dirent* $E = readdir($D)) $BODY'
+fix: ($E->d_type == DT_DIR)
+---
+# dirent has no size, the entry is stat()'ed: directory path (from the opendir() of the same $D) + name
+id: entry-size
+language: cpp
+severity: warning
+message: "File::size() of an entry -> FsFileSize(dir, d_name)"
+rule:
+  pattern: $E.size()
+  all:
+    - inside:
+        stopBy: end
+        any:
+          - kind: compound_statement
+            has: {pattern: 'const struct dirent* $E = readdir($D);'}
+          - pattern: 'while (const struct dirent* $E = readdir($D)) $BODY'
+    - inside:
+        stopBy: end
+        kind: compound_statement
+        has: {pattern: 'DIR* $D = opendir($DIRPATH);'}
+fix: FsFileSize($DIRPATH, $E->d_name)
+---
+# An entry is not a handle, there is nothing to close
+id: entry-close
+language: cpp
+severity: warning
+message: "File::close() of an entry -> nothing to do"
+rule:
+  pattern: $E.close();
+  inside:
+    stopBy: end
+    any:
+      - kind: compound_statement
+        has: {pattern: 'const struct dirent* $E = readdir($D);'}
+      - pattern: 'while (const struct dirent* $E = readdir($D)) $BODY'
+fix: ''
+---
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# A File that is a class member, may be invalid (WAVSink)
+#
+# The sequencer calls WAVSink::write() and stop() even if start() could not open the file, Arduino's
+# File ignored all of that on an invalid handle, fwrite()/fseek()/fclose() on NULL crash. So here every
+# call is guarded. Scoped to the files of that class, a handle can't be recognized by a declaration in
+# the .cpp, the member is declared in the header.
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+id: member-declaration
+language: cpp
+severity: warning
+message: "File member -> FILE* member = nullptr"
+rule:
+  any:
+    - pattern: {context: 'class X { File $F; };', selector: field_declaration}
+    - pattern: {context: 'class X { fs::File $F; };', selector: field_declaration}
+fix: FILE* $F = nullptr;
+---
+# A File closed itself when its owner was destroyed (WAVSink is deleted by the UI once playback stops,
+# possibly before the sequencer thread got to call stop()), a FILE* doesn't
+id: member-destructor
+language: cpp
+severity: warning
+message: "File member closed by the destructor -> guarded fclose() in the destructor"
+files: [src/apps/liltracker/wav_sink.cpp]
+rule:
+  pattern: |
+    WAVSink::~WAVSink() {
+        $$$BODY
+    }
+  not: {has: {stopBy: end, pattern: fclose(file)}}
+fix: |-
+  WAVSink::~WAVSink() {
+      $$$BODY
+      if (file) fclose(file);
+  }
+---
+# Assigning a new File closed the previous one, assigning a new FILE* leaks it. Matches the already
+# converted fopen(), so it runs in a later pass than open-file-expression.
+id: member-reopen
+language: cpp
+severity: warning
+message: "File member reassigned -> close the previous FILE* first"
+files: [src/apps/liltracker/wav_sink.cpp]
+rule:
+  pattern: $F = fopen($$$ARGS);
+  not: {follows: {pattern: 'if ($F) fclose($F);'}}
+constraints:
+  F: {regex: '^file$'}
+fix: |-
+  if ($F) fclose($F);
+  $F = fopen($$$ARGS);
+---
+id: member-write
+language: cpp
+severity: warning
+message: "File::write(buf, n) on a member that may be invalid -> guarded fwrite()"
+files: [src/apps/liltracker/wav_sink.cpp]
+rule:
+  pattern: $F.write($BUF, $N);
+  not:
+    follows:
+      stopBy: end
+      all:
+        - pattern: 'if (!$F) $BODY'
+        - has: {field: consequence, has: {kind: return_statement}}
+constraints:
+  F: {regex: '^file$'}
+fix: if ($F) fwrite($BUF, 1, $N, $F);
+---
+# ... except after `if (!file) { ...; return; }` in the same block, there it is known to be valid
+id: member-write-checked
+language: cpp
+severity: warning
+message: "File::write(buf, n) on a member checked above -> fwrite()"
+files: [src/apps/liltracker/wav_sink.cpp]
+rule:
+  pattern: $F.write($BUF, $N);
+  follows:
+    stopBy: end
+    all:
+      - pattern: 'if (!$F) $BODY'
+      - has: {field: consequence, has: {kind: return_statement}}
+constraints:
+  F: {regex: '^file$'}
+fix: fwrite($BUF, 1, $N, $F);
+---
+id: member-seek
+language: cpp
+severity: warning
+message: "File::seek(n) on a member that may be invalid -> guarded fseek()"
+files: [src/apps/liltracker/wav_sink.cpp]
+rule:
+  pattern: $F.seek($N);
+constraints:
+  F: {regex: '^file$'}
+fix: if ($F) fseek($F, $N, SEEK_SET);
+---
+id: member-position
+language: cpp
+severity: warning
+message: "File::position() on a member that may be invalid -> ftell(), 0 if invalid"
+files: [src/apps/liltracker/wav_sink.cpp]
+rule:
+  pattern: $F.position()
+constraints:
+  F: {regex: '^file$'}
+fix: '($F ? ftell($F) : 0)'
+---
+# close() is repeatable on a File, so the member is reset
+id: member-close
+language: cpp
+severity: warning
+message: "File::close() on a member that may be invalid -> guarded fclose()"
+files: [src/apps/liltracker/wav_sink.cpp]
+rule:
+  pattern: $F.close();
+constraints:
+  F: {regex: '^file$'}
+fix: |-
+  if ($F) {
+      fclose($F);
+      $F = nullptr;
+  }
+---
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+# Audit. No fix: whatever is reported here is still on the old API and needs a human.
+# ═════════════════════════════════════════════════════════════════════════════════════════════════
+id: audit-fs-call
+language: cpp
+severity: error
+message: "SD/SPIFFS filesystem call the rules can't convert, move it to POSIX / keira/utils/fs.h by hand"
+rule:
+  pattern: $FS.$METHOD($$$)
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+  METHOD: {regex: '^(open|exists|mkdir|rmdir|remove|rename|totalBytes|usedBytes)$'}
+---
+id: audit-fs-driver
+language: cpp
+severity: error
+message: "SD/SPIFFS driver handed over, the SDK wrapper it goes to has no rule yet"
+rule:
+  pattern: '&$FS'
+constraints:
+  FS: {regex: '^(SD|SPIFFS)$'}
+---
+id: audit-file-type
+language: cpp
+severity: error
+message: "Arduino File (or fs::File) that the rules did not convert"
+rule:
+  kind: type_identifier
+  regex: '^File$'
+---
+id: audit-open-next-file
+language: cpp
+severity: error
+message: "openNextFile() that the rules did not convert"
+rule:
+  pattern: $DIR.openNextFile($$$)
+---
+# FILE*, DIR* and const struct dirent* have no methods: a call like that is an Arduino File call that was
+# not converted (File::available(), File::flush(), ...)
+id: audit-handle-method
+language: cpp
+severity: error
+message: "File method on a converted handle that has no rule"
+rule:
+  pattern: $H.$METHOD($$$)
+  inside:
+    stopBy: end
+    any:
+      - kind: compound_statement
+        has:
+          any:
+            - pattern: 'FILE* $H = $_;'
+            - pattern: 'DIR* $H = $_;'
+            - pattern: 'const struct dirent* $H = readdir($_);'
+      - pattern: 'while (const struct dirent* $H = readdir($_)) $BODY'

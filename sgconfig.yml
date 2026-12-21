@@ -1,0 +1,7 @@
+# ast-grep project config, used by `make refactor` / `make refactor_apply`.
+# Every *.yml in refactor/ is a rule file.
+ruleDirs:
+  - refactor
+# Headers in this project are C++ (classes), ast-grep parses *.h as C by default
+languageGlobs:
+  cpp: ["*.h"]
